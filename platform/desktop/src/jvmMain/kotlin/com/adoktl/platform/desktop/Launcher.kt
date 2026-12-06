@@ -1,56 +1,84 @@
 package com.adoktl.platform.desktop
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
-import java.awt.FileDialog
-import java.awt.Frame
+import com.adoktl.platform.desktop.session.LevelSession
+import com.adoktl.platform.desktop.ui.GameViewport
+import com.adoktl.platform.desktop.ui.NativeFilePicker
 import com.adoktl.ui.ADOKTLApp
-import com.adoktl.ui.ComposeGameView
 import com.adoktl.ui.FilePickResult
-import com.adoktl.ui.rememberPlayerEngine
 import com.adoktl.util.DebugLog
 import java.io.File
 
 fun main() = application {
-    val playerEngineRef = remember { mutableStateOf<com.adoktl.player.PlayerEngine?>(null) }
-
+    val autoLevel = System.getenv("ADOKTL_LEVEL")?.let { File(it) }?.takeIf { it.isFile }
     Window(
         onCloseRequest = ::exitApplication,
-        title = "ADOKTL - A Dance of Fire and Ice",
-        state = rememberWindowState(size = DpSize(960.dp, 700.dp)),
-        onPreviewKeyEvent = { event ->
-            if (event.key == Key.Spacebar || event.key == Key.Enter) {
-                if (event.type == KeyEventType.KeyUp) {
-                    playerEngineRef.value?.onPress()
-                }
-                true
-            } else false
-        }
+        title = "Alone Dance of Kotlin",
+        state = rememberWindowState(size = DpSize(1120.dp, 760.dp)),
+        alwaysOnTop = System.getenv("ADOKTL_TOPMOST") == "1"
     ) {
         ADOKTLApp(
+            initialLevelJson = null,
+            initialTitle = autoLevel?.name ?: "",
+            initialBaseDir = autoLevel?.parentFile?.absolutePath,
+            initialFilePath = autoLevel?.absolutePath,
+            onPickLevel = { onResult ->
+                NativeFilePicker.pickAdofaiFile(
+                    onSelected = { file ->
+                        DebugLog.log("Selected level: ${file.absolutePath}")
+                        onResult(
+                            FilePickResult(
+                                json = "",
+                                title = file.name,
+                                baseUri = file.parentFile?.absolutePath,
+                                filePath = file.absolutePath
+                            )
+                        )
+                    }
+                )
+            },
             filePickerButton = { onResult ->
                 DesktopFilePickerButton(onResult = onResult)
             },
-            gameViewFactory = { levelJson ->
-                val engine = rememberPlayerEngine(levelJson)
-                LaunchedEffect(engine) { playerEngineRef.value = engine }
-                DisposableEffect(engine) {
-                    onDispose { playerEngineRef.value = null }
+            gameViewFactory = { levelJson, baseDir, filePath, controls ->
+                val session = remember(levelJson, baseDir, filePath) {
+                    LevelSession(levelJson, baseDir, levelFilePath = filePath)
                 }
-                ComposeGameView(playerEngine = engine)
+                LaunchedEffect(session) {
+                    controls.togglePause = { session.togglePlayPause() }
+                    controls.restart = { session.restart() }
+                    controls.seekTo = { t, scrubbing -> session.seekTo(t, scrubbing) }
+                    controls.stepTile = { d -> session.stepTile(d) }
+                    controls.setManual = { m -> session.setManualMode(m) }
+                }
+                DisposableEffect(session) {
+                    onDispose { session.dispose() }
+                }
+                GameViewport(
+                    session = session,
+                    appSettings = controls.appSettings,
+                    showTimeline = controls.showTimeline,
+                    timelineCollapsed = controls.timelineCollapsed,
+                    overlayBlocking = controls.overlayDialogOpen,
+                    onToggleTimelineCollapse = {
+                        controls.timelineCollapsed = !controls.timelineCollapsed
+                    },
+                    onBack = { controls.onBack() }
+                )
             }
         )
     }
@@ -58,34 +86,32 @@ fun main() = application {
 
 @Composable
 fun DesktopFilePickerButton(onResult: (FilePickResult) -> Unit) {
-    var showDialog by remember { mutableStateOf(false) }
-
     Button(
-        onClick = { showDialog = true },
+        onClick = {
+            NativeFilePicker.pickAdofaiFile(
+                onSelected = { selectedFile ->
+                    Thread({
+                        try {
+                            DebugLog.log("Selected level: ${selectedFile.absolutePath}")
+                            val json = selectedFile.readText()
+                            val picked = com.adoktl.ui.LevelEntry(json, selectedFile.name)
+                            val result = FilePickResult(
+                                json = json,
+                                title = selectedFile.name,
+                                baseUri = selectedFile.parentFile?.absolutePath,
+                                levels = listOf(picked),
+                                filePath = selectedFile.absolutePath
+                            )
+                            javax.swing.SwingUtilities.invokeLater { onResult(result) }
+                        } catch (e: Exception) {
+                            DebugLog.log("Failed to load level: ${e.message}")
+                        }
+                    }, "ADOKTL-ReadLevel").apply { isDaemon = true }.start()
+                }
+            )
+        },
         modifier = Modifier.width(220.dp).height(48.dp)
     ) {
-        Text("Browse Files", fontSize = 16.sp)
-    }
-
-    if (showDialog) {
-        val dialog = FileDialog(null as Frame?, "Select an ADOFAI Level", FileDialog.LOAD)
-        dialog.isVisible = true
-        showDialog = false
-        if (dialog.file != null) {
-            val dir = File(dialog.directory)
-            val selectedFile = File(dir, dialog.file)
-            try {
-                val dirPath = dir.absolutePath
-                val adofaiFiles = dir.listFiles { f -> f.name.endsWith(".adofai") }
-                    ?: arrayOf(selectedFile)
-                val levels = adofaiFiles.map { f ->
-                    com.adoktl.ui.LevelEntry(f.readText(), f.name)
-                }
-                onResult(FilePickResult("", "", dirPath, levels))
-                DebugLog.log("Found ${levels.size} level(s) in $dirPath")
-            } catch (e: Exception) {
-                DebugLog.log("Failed to load level: ${e.message}")
-            }
-        }
+        Text("Select .adofai File", fontSize = 16.sp)
     }
 }

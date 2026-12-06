@@ -14,6 +14,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.adoktl.settings.AppSettings
+import com.adoktl.ui.i18n.LocalStrings
 
 data class LevelEntry(val json: String, val title: String)
 
@@ -21,8 +23,25 @@ data class FilePickResult(
     val json: String,
     val title: String,
     val baseUri: String? = null,
-    val levels: List<LevelEntry> = emptyList()
+    val levels: List<LevelEntry> = emptyList(),
+    val filePath: String? = null
 )
+
+/** Cross-platform hooks for the unified player/editor transport & workspace. */
+class GameControls {
+    var togglePause: () -> Unit = {}
+    var restart: () -> Unit = {}
+    var seekTo: (Double, Boolean) -> Unit = { _, _ -> }
+    var stepTile: (Int) -> Unit = {}
+    var setManual: (Boolean) -> Unit = {}
+    var onBack: () -> Unit = {}
+    var onOpenLevel: () -> Unit = {}
+    var onOpenSettings: () -> Unit = {}
+    var showTimeline by mutableStateOf(true)
+    var timelineCollapsed by mutableStateOf(false)
+    var overlayDialogOpen by mutableStateOf(false)
+    var appSettings by mutableStateOf(AppSettings())
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -32,20 +51,20 @@ fun LevelSelectScreen(
     filePickerButton: @Composable (onResult: (FilePickResult) -> Unit) -> Unit
 ) {
     var pickResult by remember { mutableStateOf<FilePickResult?>(null) }
+    val strings = LocalStrings.current
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Text(
-                        if (pickResult?.levels?.isNotEmpty() == true) "Select Level"
-                        else "Select Level",
+                        strings.selectLevelTitle,
                         fontWeight = FontWeight.SemiBold
                     )
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -78,7 +97,7 @@ fun LevelSelectScreen(
                     Spacer(modifier = Modifier.height(24.dp))
 
                     Text(
-                        text = "Choose an ADOFAI level folder",
+                        text = strings.chooseAdofaiPrompt,
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -87,7 +106,7 @@ fun LevelSelectScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = "Pick a folder containing .adofai files",
+                        text = strings.pickAdofaiHint,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                         textAlign = TextAlign.Center
@@ -96,12 +115,23 @@ fun LevelSelectScreen(
                     Spacer(modifier = Modifier.height(32.dp))
 
                     filePickerButton { result ->
-                        pickResult = result
+                        when {
+                            result.json.isNotBlank() || !result.filePath.isNullOrBlank() -> {
+                                onFileSelected(result)
+                            }
+                            result.levels.size == 1 -> {
+                                val only = result.levels[0]
+                                onFileSelected(FilePickResult(only.json, only.title, result.baseUri))
+                            }
+                            else -> {
+                                pickResult = result
+                            }
+                        }
                     }
                 }
             } else {
                 Text(
-                    text = "${levels.size} level(s) found",
+                    text = strings.levelsFoundCount(levels.size),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -138,7 +168,7 @@ fun LevelSelectScreen(
                     onClick = { pickResult = null },
                     modifier = Modifier.width(220.dp).height(48.dp)
                 ) {
-                    Text("Browse Another Folder", fontSize = 14.sp)
+                    Text(strings.chooseAnotherFile, fontSize = 14.sp)
                 }
             }
         }

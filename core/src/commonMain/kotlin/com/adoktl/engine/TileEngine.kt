@@ -1,82 +1,182 @@
 package com.adoktl.engine
 
+import com.adoktl.level.LevelAction
+import com.adoktl.level.LevelData
 import com.adoktl.math.Vector2
 import kotlin.math.*
 
-class TileEngine(private val levelData: com.adoktl.level.LevelData) {
+class TileEngine(private val levelData: LevelData) {
 
-    var tileCount: Int = levelData.angleData.size
-    var tilePositions: Array<Vector2> = emptyArray()
-    var tileAngles: DoubleArray = doubleArrayOf()
-    var tileDurations: DoubleArray = doubleArrayOf()
-    var tileStartTimes: DoubleArray = doubleArrayOf()
-    var tileBPMs: DoubleArray = doubleArrayOf()
-    var tileIsCW: BooleanArray = booleanArrayOf()
-    var tileExtraRotations: DoubleArray = doubleArrayOf()
-    var tileStickToFloors: BooleanArray = booleanArrayOf()
+    val tileCount: Int = levelData.angleData.size
+    val tilePositions: Array<Vector2> = Array(tileCount) { Vector2.ZERO }
+    val tileDurations: DoubleArray = DoubleArray(if (tileCount > 0) tileCount - 1 else 0)
+    val tileStartTimes: DoubleArray = DoubleArray(tileCount)
+    val tileBPMs: DoubleArray = DoubleArray(tileCount)
+    val tileIsCW: BooleanArray = BooleanArray(tileCount)
+    val tileExtraRotations: DoubleArray = DoubleArray(tileCount)
+    val tileStickToFloors: BooleanArray = BooleanArray(tileCount)
+    val tileStartAngle: DoubleArray = DoubleArray(if (tileCount > 0) tileCount - 1 else 0)
+    val tileTotalAngle: DoubleArray = DoubleArray(if (tileCount > 0) tileCount - 1 else 0)
+    val tileEndDist: DoubleArray = DoubleArray(if (tileCount > 0) tileCount - 1 else 0)
 
-    private val TILE_SIZE = 1.0
+    // Resolved angleData with 999 (direction) replaced by prev+180
+    val resolvedAngles: DoubleArray
 
-    fun initialize() {
+    private val eventsByFloor: Map<Int, List<LevelAction>>
+
+    init {
         val n = tileCount
-        tilePositions = Array(n) { Vector2.ZERO }
-        tileAngles = DoubleArray(n) { 0.0 }
-        tileDurations = DoubleArray(if (n > 0) n - 1 else 0) { 0.0 }
-        tileStartTimes = DoubleArray(n) { 0.0 }
-        tileBPMs = DoubleArray(n) { levelData.settings.bpm }
-        tileIsCW = BooleanArray(n) { true }
-        tileExtraRotations = DoubleArray(n) { 0.0 }
-        tileStickToFloors = BooleanArray(n) { levelData.settings.stickToFloors }
-
-        calculatePositions()
-        calculateTiming()
-    }
-
-    private fun calculatePositions() {
-        val angles = resolveAngles()
-        if (angles.isEmpty()) return
-        var pos = Vector2.ZERO
-        tilePositions[0] = pos
-
-        for (i in 0 until tileCount - 1) {
-            val rad = angles[i] * PI / 180.0
-            pos = Vector2(pos.x + cos(rad) * TILE_SIZE, pos.y + sin(rad) * TILE_SIZE)
-            tilePositions[i + 1] = pos
-        }
-    }
-
-    fun resolveAngles(): DoubleArray {
-        val n = tileCount
-        val result = DoubleArray(n) { 0.0 }
+        val raw = levelData.angleData
+        val resolved = DoubleArray(n)
         var prev = 0.0
         for (i in 0 until n) {
-            val raw = levelData.angleData.getOrNull(i) ?: (prev + 180.0)
-            result[i] = if (raw == 999.0) prev + 180.0 else raw
-            prev = result[i]
+            val v = raw.getOrElse(i) { prev + 180.0 }
+            resolved[i] = if (v == 999.0) prev + 180.0 else v
+            prev = resolved[i]
         }
-        return result
+        resolvedAngles = resolved
+
+        eventsByFloor = levelData.actions.groupBy { it.floor }
     }
 
-    private fun calculateTiming() {
+    fun initialize() {
         if (tileCount < 2) return
-        var totalTime = 0.0
-        var currentBPM = levelData.settings.bpm
+        calculateCumulative()
+    }
 
-        for (i in 0 until tileCount - 1) {
-            tileBPMs[i] = currentBPM
-            val duration = 60.0 / currentBPM
-            tileDurations[i] = duration
-            tileStartTimes[i + 1] = totalTime + duration
-            totalTime += duration
+    private fun calculateCumulative() {
+        val n = tileCount
+        val tiles = levelData.angleData
+        if (n == 0) return
+
+        for (i in 0 until n) {
+            tileIsCW[i] = true
+            tileBPMs[i] = levelData.settings.bpm
+            tileExtraRotations[i] = 0.0
+            tileStickToFloors[i] = levelData.settings.stickToFloors
         }
 
-        if (tileCount > 1) {
+        // Precompute positions
+        tilePositions[0] = Vector2.ZERO
+        for (i in 0 until n - 1) {
+            val rad = resolvedAngles[i] * PI / 180.0
+            tilePositions[i + 1] = Vector2(
+                tilePositions[i].x + cos(rad),
+                tilePositions[i].y + sin(rad)
+            )
+        }
+
+        // Add extra tile (append a segment after last)
+        val lastPos = tilePositions[n - 1]
+        val prevPos = if (n >= 2) tilePositions[n - 2] else lastPos
+        val dx = lastPos.x - prevPos.x
+        val dy = lastPos.y - prevPos.y
+        val len = if (dx * dx + dy * dy > 1e-6) sqrt(dx * dx + dy * dy) else 1.0
+        val angleRad = resolvedAngles[n - 1] * PI / 180.0
+        // We don't add the actual extra tile to tilePositions, just use it for calculation
+
+        var isCW = true
+        var currentBPM = levelData.settings.bpm
+
+        for (i in 0 until n - 1) {
+            val events = eventsByFloor[i]
+            if (events != null) {
+                for (event in events) {
+                    when (event.eventType) {
+                        "Twirl" -> isCW = !isCW
+                        "SetSpeed" -> {
+                            val speedType = event.getString("speedType")
+                            currentBPM = if (speedType == "Multiplier") {
+                                currentBPM * (event.getDouble("bpmMultiplier", 1.0))
+                            } else {
+                                event.getDouble("beatsPerMinute", currentBPM)
+                            }
+                        }
+                        "Pause" -> {
+                            tileExtraRotations[i] = event.getDouble("duration", 0.0) / 2.0
+                        }
+                    }
+                }
+            }
+
+            tileIsCW[i] = isCW
+            tileBPMs[i] = currentBPM
+
+            // Calculate start angle (direction to previous tile)
+            val startAngle: Double = if (i == 0) {
+                ((levelData.settings.rotation) + 180.0) * PI / 180.0
+            } else {
+                atan2(
+                    tilePositions[i - 1].y - tilePositions[i].y,
+                    tilePositions[i - 1].x - tilePositions[i].x
+                )
+            }
+            tileStartAngle[i] = startAngle
+
+            // Total angle for this segment
+            val relAngleDeg = resolvedAngles.getOrElse(i) { 180.0 }
+            var totalAngle = relAngleDeg * PI / 180.0
+            if (isCW) totalAngle = -totalAngle
+
+            if (isCW) totalAngle -= tileExtraRotations[i] * 2.0 * PI
+            else totalAngle += tileExtraRotations[i] * 2.0 * PI
+
+            tileTotalAngle[i] = totalAngle
+
+            val rotationAmount = abs(totalAngle) / (2.0 * PI)
+            val duration = (rotationAmount * 2.0) * (60.0 / currentBPM)
+            tileDurations[i] = duration
+
+            // End distance
+            val ex = tilePositions[i + 1].x - tilePositions[i].x
+            val ey = tilePositions[i + 1].y - tilePositions[i].y
+            tileEndDist[i] = sqrt(ex * ex + ey * ey)
+        }
+
+        // Build tileStartTimes
+        var totalTime = 0.0
+        tileStartTimes[0] = 0.0
+        for (i in 0 until n - 1) {
+            totalTime += tileDurations[i]
+            tileStartTimes[i + 1] = totalTime
+        }
+
+        // Handle last tile
+        if (n > 0) {
+            val lastIdx = n - 1
+            val events = eventsByFloor[lastIdx]
+            if (events != null) {
+                for (event in events) {
+                    when (event.eventType) {
+                        "Twirl" -> isCW = !isCW
+                        "SetSpeed" -> {
+                            val speedType = event.getString("speedType")
+                            currentBPM = if (speedType == "Multiplier") {
+                                currentBPM * (event.getDouble("bpmMultiplier", 1.0))
+                            } else {
+                                event.getDouble("beatsPerMinute", currentBPM)
+                            }
+                        }
+                        "Pause" -> {
+                            tileExtraRotations[lastIdx] = event.getDouble("duration", 0.0) / 2.0
+                        }
+                    }
+                }
+            }
+            tileIsCW[lastIdx] = isCW
+            tileBPMs[lastIdx] = currentBPM
+        }
+
+        // Shift so tileStartTimes[1] == 0
+        if (n > 1) {
             val shift = tileStartTimes[1]
-            for (i in 0 until tileCount) {
+            for (i in 0 until n) {
                 tileStartTimes[i] -= shift
             }
         }
     }
+
+    fun resolveAngles(): DoubleArray = resolvedAngles
 
     fun getTilePosition(index: Int): Vector2 {
         if (index < 0 || index >= tileCount) return Vector2.ZERO
@@ -99,22 +199,22 @@ class TileEngine(private val levelData: com.adoktl.level.LevelData) {
         return ((elapsedTime - start) / duration).coerceIn(0.0, 1.0)
     }
 
+    /** Calculate planet position using circular arc interpolation (ADOFAI physics) */
     fun calculatePlanetPosition(elapsedTime: Double): Vector2 {
-        if (tileCount == 0) return Vector2.ZERO
-
         val tileIndex = getCurrentTileIndex(elapsedTime)
+        if (tileIndex >= tileCount - 1) return tilePositions.last()
+        if (tileIndex < 0) return tilePositions.first()
+
         val progress = getTileProgress(elapsedTime, tileIndex)
+        val pivot = tilePositions[tileIndex]
+        val totalAngle = tileTotalAngle[tileIndex]
+        val startAng = tileStartAngle[tileIndex]
+        val endDist = tileEndDist[tileIndex]
 
-        if (tileIndex >= tileCount - 1) {
-            return tilePositions[tileCount - 1]
-        }
-
-        val start = tilePositions[tileIndex]
-        val end = tilePositions[tileIndex + 1]
-
+        val currentAngle = startAng + totalAngle * progress
         return Vector2(
-            start.x + (end.x - start.x) * progress,
-            start.y + (end.y - start.y) * progress
+            pivot.x + cos(currentAngle) * endDist,
+            pivot.y + sin(currentAngle) * endDist
         )
     }
 }

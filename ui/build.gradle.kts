@@ -21,6 +21,11 @@ kotlin {
                 implementation(libs.compose.foundation)
             }
         }
+        val commonTest by getting {
+            dependencies {
+                implementation(kotlin("test"))
+            }
+        }
         val androidMain by getting
         val jvmMain by getting
     }

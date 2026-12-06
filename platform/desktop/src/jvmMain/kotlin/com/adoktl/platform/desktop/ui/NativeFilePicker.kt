@@ -1,0 +1,99 @@
+package com.adoktl.platform.desktop.ui
+
+import com.adoktl.util.DebugLog
+import org.lwjgl.system.MemoryStack
+import org.lwjgl.system.MemoryUtil
+import org.lwjgl.util.nfd.NFDFilterItem
+import org.lwjgl.util.nfd.NativeFileDialog
+import java.awt.FileDialog
+import java.awt.Frame
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.swing.SwingUtilities
+
+/**
+ * Opens the modern OS-native file picker via LWJGL Native File Dialog Extended
+ * (Windows IFileOpenDialog, macOS NSOpenPanel, Linux XDG Portal/GTK3), falling
+ * back to AWT FileDialog without a FilenameFilter hook if NFD is unavailable.
+ */
+object NativeFilePicker {
+
+    private val picking = AtomicBoolean(false)
+
+    @Volatile
+    private var lastDirectory: String? = null
+
+    fun pickAdofaiFile(
+        onSelected: (File) -> Unit,
+        onCancelled: () -> Unit = {}
+    ) {
+        if (!picking.compareAndSet(false, true)) return
+
+        Thread({
+            try {
+                val chosen = try {
+                    openWithNfd(lastDirectory)
+                } catch (t: Throwable) {
+                    DebugLog.log("NFD picker unavailable, falling back to AWT FileDialog: ${t.message}")
+                    openWithAwtFallback(lastDirectory)
+                }
+
+                if (chosen != null) {
+                    lastDirectory = chosen.parentFile?.absolutePath
+                    SwingUtilities.invokeLater { onSelected(chosen) }
+                } else {
+                    SwingUtilities.invokeLater { onCancelled() }
+                }
+            } finally {
+                picking.set(false)
+            }
+        }, "ADOKTL-FilePicker").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun openWithNfd(defaultDir: String?): File? {
+        if (NativeFileDialog.NFD_Init() != NativeFileDialog.NFD_OKAY) {
+            error("NFD_Init failed: ${NativeFileDialog.NFD_GetError()}")
+        }
+        try {
+            MemoryStack.stackPush().use { stack ->
+                val filters = NFDFilterItem.malloc(1, stack)
+                filters.get(0)
+                    .name(stack.UTF8("ADOFAI Level"))
+                    .spec(stack.UTF8("adofai"))
+
+                val outPath = stack.mallocPointer(1)
+                val defaultPathBuf = defaultDir
+                    ?.takeIf { File(it).isDirectory }
+                    ?.let { stack.UTF8(it) }
+                val res = NativeFileDialog.NFD_OpenDialog(outPath, filters, defaultPathBuf)
+                return when (res) {
+                    NativeFileDialog.NFD_OKAY -> {
+                        val ptr = outPath.get(0)
+                        val path = MemoryUtil.memUTF8(ptr)
+                        NativeFileDialog.NFD_FreePath(ptr)
+                        File(path)
+                    }
+                    NativeFileDialog.NFD_CANCEL -> null
+                    else -> error("NFD_OpenDialog failed: ${NativeFileDialog.NFD_GetError()}")
+                }
+            }
+        } finally {
+            NativeFileDialog.NFD_Quit()
+        }
+    }
+
+    private fun openWithAwtFallback(defaultDir: String?): File? {
+        val dialog = FileDialog(null as Frame?, "Select an ADOFAI Level", FileDialog.LOAD)
+        if (!defaultDir.isNullOrBlank() && File(defaultDir).isDirectory) {
+            dialog.directory = defaultDir
+        }
+        dialog.file = "*.adofai"
+        dialog.isVisible = true
+        val fileName = dialog.file ?: return null
+        val dir = dialog.directory ?: return File(fileName)
+        return File(dir, fileName)
+    }
+}

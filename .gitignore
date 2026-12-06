@@ -1,5 +1,6 @@
 .adofai
 .gradle
+.kotlin
 local.properties
 .idea
 *.iml

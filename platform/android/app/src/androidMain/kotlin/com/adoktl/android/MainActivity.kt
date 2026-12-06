@@ -44,7 +44,7 @@ class MainActivity : ComponentActivity() {
                 filePickerButton = { onResult ->
                     AndroidFilePickerButton(onResult = onResult)
                 },
-                gameViewFactory = { levelJson ->
+                gameViewFactory = { levelJson, _, _, _ ->
                     ComposeGameView(playerEngine = rememberPlayerEngine(levelJson))
                 }
             )

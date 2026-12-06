@@ -99,4 +99,20 @@ object EasingFunctions {
 
     fun get(name: String): (Double) -> Double = funcs[name] ?: funcs["Linear"]!!
     fun has(name: String): Boolean = funcs.containsKey(name)
+
+    /**
+     * Resolves both our names (`OutQuad`) and ADOFAI/Unity names
+     * (`Quad.easeOut`, `Linear.easeNone`, `Sine.easeInOut`).
+     */
+    fun getFriendly(name: String?): (Double) -> Double {
+        if (name.isNullOrBlank()) return get("Linear")
+        funcs[name]?.let { return it }
+        if (name == "Linear.easeNone") return get("Linear")
+        val match = Regex("^([A-Za-z]+)\\.ease(InOut|In|Out|None)$").find(name) ?: return get("Linear")
+        val base = match.groupValues[1]
+        val dir = match.groupValues[2]
+        if (dir == "None") return get("Linear")
+        val key = "$dir$base"
+        return funcs[key] ?: get("Linear")
+    }
 }

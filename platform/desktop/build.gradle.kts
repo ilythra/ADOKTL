@@ -22,16 +22,32 @@ kotlin {
         val jvmMain by getting {
             dependencies {
                 implementation(project(":ui"))
+                implementation(libs.kotlin.coroutines.core)
+                implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:${libs.versions.coroutines.get()}")
                 implementation(libs.lwjgl.core)
                 implementation(libs.lwjgl.glfw)
                 implementation(libs.lwjgl.opengl)
+                implementation(libs.lwjgl.stb)
+                implementation(libs.lwjgl.awt)
+                implementation(libs.lwjgl.nfd)
                 implementation("org.lwjgl:lwjgl:${libs.versions.lwjgl.get()}:natives-windows")
                 implementation("org.lwjgl:lwjgl-glfw:${libs.versions.lwjgl.get()}:natives-windows")
                 implementation("org.lwjgl:lwjgl-opengl:${libs.versions.lwjgl.get()}:natives-windows")
+                implementation("org.lwjgl:lwjgl-stb:${libs.versions.lwjgl.get()}:natives-windows")
+                implementation("org.lwjgl:lwjgl-nfd:${libs.versions.lwjgl.get()}:natives-windows")
+                implementation("org.lwjgl:lwjgl-nfd:${libs.versions.lwjgl.get()}:natives-linux")
+                implementation("org.lwjgl:lwjgl-nfd:${libs.versions.lwjgl.get()}:natives-macos")
+                implementation("org.lwjgl:lwjgl-nfd:${libs.versions.lwjgl.get()}:natives-macos-arm64")
                 implementation(libs.compose.material3)
                 implementation(libs.compose.ui)
                 implementation(libs.compose.foundation)
                 implementation(compose.desktop.currentOs)
+            }
+        }
+
+        val jvmTest by getting {
+            dependencies {
+                implementation(kotlin("test"))
             }
         }
 
@@ -73,7 +89,7 @@ compose.desktop {
             )
             packageName = "ADOKTL"
             packageVersion = "1.0.0"
-            description = "A Dance of Fire and Ice - Kotlin Player"
+            description = "Alone Dance of Kotlin"
             vendor = "ADOKTL"
 
             linux {
@@ -104,3 +120,11 @@ compose.desktop {
 
 group = "com.adoktl"
 version = "0.1.0"
+
+tasks.register<JavaExec>("runDebugCore") {
+    group = "verification"
+    mainClass.set("com.adoktl.platform.desktop.DebugCoreKt")
+    val compile = kotlin.jvm().compilations.getByName("main")
+    classpath = compile.output.allOutputs + configurations.getByName("jvmRuntimeClasspath")
+    (project.findProperty("testLevel") as String?)?.let { args = listOf(it) }
+}
