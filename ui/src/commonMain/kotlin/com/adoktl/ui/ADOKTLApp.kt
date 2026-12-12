@@ -33,6 +33,8 @@ fun ADOKTLApp(
     initialTitle: String = "",
     initialBaseDir: String? = null,
     initialFilePath: String? = null,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: () -> Unit = {},
     onPickLevel: (((FilePickResult) -> Unit) -> Unit)? = null,
     filePickerButton: @Composable (onResult: (FilePickResult) -> Unit) -> Unit = {},
     gameViewFactory: @Composable (
@@ -63,6 +65,8 @@ fun ADOKTLApp(
     val gameControls = remember { GameControls() }
     gameControls.appSettings = appSettings
     gameControls.overlayDialogOpen = showSettings
+    gameControls.isFullscreen = isFullscreen
+    gameControls.onToggleFullscreen = onToggleFullscreen
     gameControls.onOpenSettings = { showSettings = true }
 
     fun openPickedLevel(result: FilePickResult) {

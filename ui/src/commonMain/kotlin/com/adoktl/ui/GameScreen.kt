@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ViewTimeline
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -45,7 +47,8 @@ fun GameScreen(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
+            if (!controls.isFullscreen) {
+                TopAppBar(
                 title = {
                     Text(
                         text = displayTitle,
@@ -91,6 +94,20 @@ fun GameScreen(
                             contentDescription = if (controls.showTimeline) strings.hideTimeline else strings.showTimeline
                         )
                     }
+                    IconButton(onClick = { controls.onToggleFullscreen() }) {
+                        Icon(
+                            imageVector = if (controls.isFullscreen) {
+                                Icons.Default.FullscreenExit
+                            } else {
+                                Icons.Default.Fullscreen
+                            },
+                            contentDescription = if (controls.isFullscreen) {
+                                strings.exitFullscreen
+                            } else {
+                                strings.fullscreen
+                            }
+                        )
+                    }
                     IconButton(onClick = { controls.onOpenSettings() }) {
                         Icon(
                             imageVector = Icons.Default.Settings,
@@ -99,6 +116,7 @@ fun GameScreen(
                     }
                 }
             )
+            }
         }
     ) { padding ->
         Box(

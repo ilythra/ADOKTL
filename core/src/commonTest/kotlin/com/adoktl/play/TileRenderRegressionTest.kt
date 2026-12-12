@@ -45,6 +45,12 @@ class TileRenderRegressionTest {
         val (nx, ny) = maxAbsXY(neon.vertices)
         assertTrue(nx > sx + 0.015f && ny > sy + 0.015f, "Neon mesh must expand by +0.02/+0.025")
 
+        // Minimal matches Standard length and Neon expanded width (src-320 scrFloor.cs)
+        val minimal = TileMeshGenerator.generateTileMesh(-180.0, 0.0, false, "Minimal")
+        val (mx, my) = maxAbsXY(minimal.vertices)
+        assertEquals(sx, mx, 1e-4f, "Minimal length must match Standard")
+        assertEquals(ny, my, 1e-4f, "Minimal width must match Neon/Basic expanded width")
+
         // MidSpin must have both outer (0f, uv.y=0) and inner (1f, uv.y in (0,1]) vertices
         val midspin = TileMeshGenerator.generateTileMesh(-180.0, 0.0, true, "Neon")
         var midOuter = false

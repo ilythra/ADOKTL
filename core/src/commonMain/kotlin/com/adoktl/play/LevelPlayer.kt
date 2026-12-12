@@ -61,6 +61,24 @@ data class HoldRenderState(
     val offsetY: Double
 )
 
+data class MultiPlanetCue(
+    val floor: Int,
+    val x: Double,
+    val y: Double,
+    val targetPlanets: Int,
+    val prevPlanets: Int,
+    val proximity: Float,
+    val triggerBurst: Float
+)
+
+data class MultiPlanetRenderState(
+    val planetCount: Int,
+    val orbitCenterX: Double,
+    val orbitCenterY: Double,
+    val orbitRadius: Double,
+    val cues: List<MultiPlanetCue> = emptyList()
+)
+
 data class FrameSnapshot(
     val state: PlayState,
     val timeInLevel: Double,
@@ -80,6 +98,13 @@ data class FrameSnapshot(
     val triggers: List<TriggerEvent> = emptyList(),
     val flash: FlashRenderState? = null,
     val holds: List<HoldRenderState> = emptyList(),
+    val multiPlanet: MultiPlanetRenderState? = null,
+    val screen: ScreenEffectState = ScreenEffectState(),
+    val backDecorations: List<DecorationRenderItem> = emptyList(),
+    val frontDecorations: List<DecorationRenderItem> = emptyList(),
+    val decorationMasks: List<DecorationRenderItem> = emptyList(),
+    val foregroundFilters: List<FilterRenderSlot> = emptyList(),
+    val backgroundFilters: List<FilterRenderSlot> = emptyList(),
     val progress: Double
 )
 
@@ -108,6 +133,19 @@ class LevelPlayer(val level: LevelData) {
     private val camera = CameraController(
         level, chart.tileStartTimes, chart.tileBPM, chart.tileX, chart.tileY
     )
+
+    val decorationTimeline: DecorationTimeline = DecorationTimeline.build(level, chart)
+    val requiredImages: List<String>
+    val screenTimeline: ScreenTimeline
+    val filterTimeline: FilterTimeline = FilterTimeline.build(level, chart)
+    val requiredTexts: List<String> get() = decorationTimeline.texts
+
+    init {
+        val imgs = ArrayList<String>(decorationTimeline.images.size + 4)
+        imgs.addAll(decorationTimeline.images)
+        screenTimeline = ScreenTimeline.build(level, chart, imgs)
+        requiredImages = imgs
+    }
 
     val colorManager = TileColorManager(level, chart)
     private val backgroundColor = ColorUtil.parse(level.settings.backgroundColor, 0xFF000000.toInt())
@@ -148,6 +186,95 @@ class LevelPlayer(val level: LevelData) {
     private val pendingHits = ArrayList<HitSoundEvent>(8)
     private val pendingTriggers = ArrayList<TriggerEvent>(8)
     private val shake = ScreenShake()
+    private val backDecosBuf = ArrayList<DecorationRenderItem>()
+    private val frontDecosBuf = ArrayList<DecorationRenderItem>()
+    private val maskDecosBuf = ArrayList<DecorationRenderItem>()
+    private val fgFilterBuf = ArrayList<FilterRenderSlot>()
+    private val bgFilterBuf = ArrayList<FilterRenderSlot>()
+
+    private data class MultiPlanetEventInfo(
+        val floor: Int,
+        val prevPlanets: Int,
+        val targetPlanets: Int,
+        val time: Double
+    )
+
+    private val multiPlanetEvents: List<MultiPlanetEventInfo> = buildMultiPlanetEvents()
+
+    private fun buildMultiPlanetEvents(): List<MultiPlanetEventInfo> {
+        if (chart.count == 0) return emptyList()
+        val floors = HashSet<Int>()
+        for (action in level.actions) {
+            if (action.eventType != "MultiPlanet") continue
+            val raw = action.rawData
+            val active = (raw["active"] as? Boolean) ?: (raw["isActive"] as? Boolean) ?: true
+            if (!active) continue
+            floors.add(action.floor.coerceIn(0, chart.count - 1))
+        }
+        return floors.sorted().map { f ->
+            val target = chart.tileNumPlanets.getOrElse(f) { 2 }
+            val prev = if (f > 0) chart.tileNumPlanets.getOrElse(f - 1) { 2 } else 2
+            val t = chart.tileStartTimes.getOrElse(f) { 0.0 }
+            MultiPlanetEventInfo(floor = f, prevPlanets = prev, targetPlanets = target, time = t)
+        }
+    }
+
+    private fun buildMultiPlanetState(tileIndex: Int, timeInLevel: Double): MultiPlanetRenderState? {
+        val count = lastPlanetPositions.size
+        val cues = ArrayList<MultiPlanetCue>(4)
+        for (ev in multiPlanetEvents) {
+            val dt = ev.time - timeInLevel
+            val nearFloor = ev.floor in (tileIndex - 2)..(tileIndex + 10)
+            val inTimeWindow = dt in -0.65..2.5
+            if (!nearFloor && !inTimeWindow) continue
+            val animPos = timeline.samplePosition("tile:${ev.floor}", timeInLevel)
+            val x = animPos?.first ?: chart.tileX.getOrElse(ev.floor) { 0.0 }
+            val y = animPos?.second ?: chart.tileY.getOrElse(ev.floor) { 0.0 }
+            val proximity = if (dt <= 0.0) {
+                1f
+            } else {
+                ((2.2 - dt) / 2.2).toFloat().coerceIn(0.25f, 1f)
+            }
+            val burst = if (dt <= 0.0 && dt >= -0.55) {
+                (1.0 + dt / 0.55).toFloat().coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            cues.add(
+                MultiPlanetCue(
+                    floor = ev.floor,
+                    x = x,
+                    y = y,
+                    targetPlanets = ev.targetPlanets,
+                    prevPlanets = ev.prevPlanets,
+                    proximity = proximity,
+                    triggerBurst = burst
+                )
+            )
+        }
+        if (count <= 2 && cues.isEmpty()) return null
+        val n = count.coerceAtLeast(1)
+        var cx = 0.0
+        var cy = 0.0
+        for (p in lastPlanetPositions) {
+            cx += p.x
+            cy += p.y
+        }
+        cx /= n
+        cy /= n
+        var radSum = 0.0
+        for (p in lastPlanetPositions) {
+            radSum += kotlin.math.hypot(p.x - cx, p.y - cy)
+        }
+        val radius = if (lastPlanetPositions.isNotEmpty()) radSum / n else 1.0
+        return MultiPlanetRenderState(
+            planetCount = count,
+            orbitCenterX = cx,
+            orbitCenterY = cy,
+            orbitRadius = radius,
+            cues = cues
+        )
+    }
 
     private val trailHistTime = DoubleArray(TRAIL_HIST_MAX)
     private val trailHistXY = Array(8) { DoubleArray(TRAIL_HIST_MAX * 2) }
@@ -649,20 +776,27 @@ class LevelPlayer(val level: LevelData) {
         return due
     }
 
-    fun snapshot(deltaSeconds: Double = 0.0, includeTrails: Boolean = true): FrameSnapshot {
-        val tileIndex = if (manualMode) currentTile else chart.tileIndexAt(timeInLevel)
+    fun snapshot(
+        deltaSeconds: Double = 0.0,
+        includeTrails: Boolean = true,
+        viewportAspect: Double = 16.0 / 9.0
+    ): FrameSnapshot {
+        val vt = screenTimeline.frameTime(timeInLevel)
+        val screen = screenTimeline.evaluate(vt)
+        val tileIndex = if (manualMode) currentTile else chart.tileIndexAt(vt)
         val from = (tileIndex - 1500).coerceAtLeast(0)
         val to = (tileIndex + 1500).coerceAtMost(chart.count - 1)
         val tiles = ArrayList<TileRenderInfo>(to - from + 1)
 
         val camX = camera.getCameraX()
         val camY = camera.getCameraY()
-        val pulse = camera.getPulseScale(timeInLevel, tileIndex)
-        val worldHeight = baseFrustumSize * (camera.getCameraZoom() / 100.0) * pulse
+        val pulse = camera.getPulseScale(vt, tileIndex)
+        val camZoom = camera.getCameraZoom()
+        val worldHeight = baseFrustumSize * (camZoom / 100.0) * pulse
         val cullRadius = max(2.0, worldHeight * 1.7)
 
         for (i in from..to) {
-            val anim = timeline.sampleTile(i, timeInLevel)
+            val anim = timeline.sampleTile(i, vt)
             val x = anim?.x ?: chart.tileX.getOrElse(i) { 0.0 }
             val y = anim?.y ?: chart.tileY.getOrElse(i) { 0.0 }
             val scaleX = anim?.scaleX ?: chart.positionTrack.scale.getOrElse(i) { 1.0 }
@@ -675,7 +809,7 @@ class LevelPlayer(val level: LevelData) {
             val rotationRad = anim?.rotationRad
                 ?: (chart.positionTrack.rotation.getOrElse(i) { 0.0 } * PI / 180.0)
             val opacity = (anim?.opacity ?: chart.positionTrack.opacity.getOrElse(i) { 1.0 })
-            val renderedColor = colorManager.getColor(i, timeInLevel)
+            val renderedColor = colorManager.getColor(i, vt)
             val icon = tileIcons.getOrElse(i) { FloorIconResolver.FloorIcon(0, 0.0, 1f) }
             val style = renderedColor.style.ifBlank { "Standard" }
             val texSeed = if (style == "Standard") {
@@ -731,8 +865,50 @@ class LevelPlayer(val level: LevelData) {
             }
         }
 
-        val pivot = lastPlanetPositions.firstOrNull() ?: PlanetState(0, 0.0, 0.0, false)
-        val shakeOffset = shake.update(timeInLevel)
+        val camRot = camera.getCameraRotationDeg()
+        val finalCamX = camX + screen.shakeX.toDouble()
+        val finalCamY = camY + screen.shakeY.toDouble()
+
+        val decoCam = DecorationCamera(
+            x = finalCamX,
+            y = finalCamY,
+            rotationDeg = camRot,
+            worldHeight = worldHeight,
+            baseFrustumSize = baseFrustumSize,
+            levelZoom = level.settings.zoom.toDouble().coerceAtLeast(1.0),
+            aspect = viewportAspect
+        )
+        DecorationPose.evaluateAll(
+            timeline = decorationTimeline,
+            chart = chart,
+            motion = timeline,
+            time = vt,
+            cam = decoCam,
+            planets = lastPlanetPositions,
+            outBack = backDecosBuf,
+            outFront = frontDecosBuf,
+            outMasks = maskDecosBuf
+        )
+        filterTimeline.evaluateForeground(vt, fgFilterBuf)
+        filterTimeline.evaluateBackground(vt, bgFilterBuf)
+
+        val compatFlash = when {
+            ColorUtil.alpha(screen.flashFront) > 0.001f -> FlashRenderState(
+                ColorUtil.red(screen.flashFront),
+                ColorUtil.green(screen.flashFront),
+                ColorUtil.blue(screen.flashFront),
+                ColorUtil.alpha(screen.flashFront),
+                background = false
+            )
+            ColorUtil.alpha(screen.flashBack) > 0.001f -> FlashRenderState(
+                ColorUtil.red(screen.flashBack),
+                ColorUtil.green(screen.flashBack),
+                ColorUtil.blue(screen.flashBack),
+                ColorUtil.alpha(screen.flashBack),
+                background = true
+            )
+            else -> flashState(vt)
+        }
 
         val progress = if (chart.totalDuration() > 0) (timeInLevel / chart.totalDuration()).coerceIn(0.0, 1.0) else 0.0
 
@@ -781,21 +957,28 @@ class LevelPlayer(val level: LevelData) {
             score = score,
             judgement = judgement,
             camera = CameraRenderInfo(
-                x = camera.getCameraX() + shakeOffset.first,
-                y = camera.getCameraY() + shakeOffset.second,
-                rotationDeg = camera.getCameraRotationDeg(),
-                zoom = camera.getCameraZoom(),
+                x = finalCamX,
+                y = finalCamY,
+                rotationDeg = camRot,
+                zoom = camZoom,
                 baseFrustumSize = baseFrustumSize,
                 pulse = pulse
             ),
             planets = lastPlanetPositions,
             trails = trails,
             tiles = tiles,
-            background = backgroundColor,
+            background = screen.background.color,
             hits = emittedHits,
             triggers = emittedTriggers,
-            flash = flashState(timeInLevel),
+            flash = compatFlash,
             holds = holdStates,
+            multiPlanet = buildMultiPlanetState(tileIndex, vt),
+            screen = screen,
+            backDecorations = backDecosBuf.toList(),
+            frontDecorations = frontDecosBuf.toList(),
+            decorationMasks = maskDecosBuf.toList(),
+            foregroundFilters = fgFilterBuf.toList(),
+            backgroundFilters = bgFilterBuf.toList(),
             progress = progress
         )
     }

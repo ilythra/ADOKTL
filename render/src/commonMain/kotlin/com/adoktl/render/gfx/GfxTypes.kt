@@ -20,7 +20,13 @@ enum class GfxBlendMode {
     PREMULTIPLIED,
 
     /** Additive blending. */
-    ADDITIVE
+    ADDITIVE,
+
+    /** Screen blending (1 - dstColor, 1). */
+    SCREEN,
+
+    /** Multiply blending (dstColor, 0). */
+    MULTIPLY
 }
 
 enum class GfxCullMode { NONE, BACK, FRONT }
@@ -37,7 +43,10 @@ enum class GfxPipelineKey {
     TRAIL,
     TEXT,
     FLASH,
-    HOLD
+    HOLD,
+    DECO,
+    SCREEN_EFFECT,
+    FILTER
 }
 
 data class GfxVertexAttribute(
@@ -75,7 +84,10 @@ data class GfxTextureDesc(
     val height: Int,
     val format: GfxTextureFormat = GfxTextureFormat.RGBA8_SRGB,
     val generateMipmaps: Boolean = false,
-    val clampToEdge: Boolean = true
+    val clampToEdge: Boolean = true,
+    val linearFilter: Boolean = true,
+    val logicalWidth: Int = width,
+    val logicalHeight: Int = height
 )
 
 data class GfxClearColor(val r: Float, val g: Float, val b: Float, val a: Float = 1f)
@@ -96,8 +108,18 @@ class SceneAssets(
     val iconSize: Float = 0.44f,
     val planetTextures: Map<Int, GfxTexture> = emptyMap(),
     val holdTexture: GfxTexture? = null,
-    val trackEdgeTextures: Map<String, GfxTexture> = emptyMap()
+    val trackEdgeTextures: Map<String, GfxTexture> = emptyMap(),
+    val decorationTextures: List<GfxTexture?> = emptyList(),
+    val decorationTextTextures: List<GfxTexture?> = emptyList(),
+    val defaultBgTileTexture: GfxTexture? = null,
+    val floorGlowTexture: GfxTexture? = null
 )
+
+interface GfxRenderTarget {
+    val width: Int
+    val height: Int
+    val colorTexture: GfxTexture
+}
 
 interface GfxBuffer {
     val sizeBytes: Int
@@ -106,6 +128,8 @@ interface GfxBuffer {
 interface GfxTexture {
     val width: Int
     val height: Int
+    val logicalWidth: Int get() = width
+    val logicalHeight: Int get() = height
 }
 
 interface GfxPipeline {
@@ -127,6 +151,17 @@ interface GfxDevice {
     fun updateIndexBuffer(buffer: GfxBuffer, intData: IntArray, count: Int = intData.size)
     fun createTexture(desc: GfxTextureDesc, rgbaPixels: ByteArray): GfxTexture
     fun createPipeline(desc: GfxPipelineDesc): GfxPipeline
+    fun createFilterPipeline(filterName: String, desc: GfxPipelineDesc): GfxPipeline? = null
+
+    fun createRenderTarget(
+        width: Int,
+        height: Int,
+        withDepth: Boolean = true,
+        linearFilter: Boolean = true
+    ): GfxRenderTarget? = null
+    fun resizeRenderTarget(target: GfxRenderTarget, width: Int, height: Int): GfxRenderTarget = target
+    fun bindRenderTarget(target: GfxRenderTarget?, viewport: GfxViewport? = null, clear: GfxClearColor? = null) {}
+    fun copyRenderTarget(src: GfxRenderTarget?, dst: GfxRenderTarget?) {}
 
     fun beginFrame(viewport: GfxViewport, clear: GfxClearColor)
     fun endFrame()

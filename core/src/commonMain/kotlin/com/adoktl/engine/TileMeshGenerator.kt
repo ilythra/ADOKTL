@@ -45,10 +45,10 @@ object TileMeshGenerator {
             adjustedLength = TILE_WIDTH * 3.2 / 2.75
         }
 
-        val expanded = style == "Basic" || style == "Neon" || style == "NeonLight"
-        val styleWidth = TILE_WIDTH + if (expanded) 0.025 else 0.0
-        var styleLength = adjustedLength + if (expanded) 0.02 else 0.0
-        if (style == "Minimal") styleLength -= 0.03
+        val expandedWidth = style == "Basic" || style == "Neon" || style == "NeonLight" || style == "Minimal"
+        val expandedLength = style == "Basic" || style == "Neon" || style == "NeonLight"
+        val styleWidth = TILE_WIDTH + if (expandedWidth) 0.025 else 0.0
+        val styleLength = adjustedLength + if (expandedLength) 0.02 else 0.0
 
         if (is999) return createMidSpinMesh(previousAngle, styleWidth, styleLength, OUTLINE)
         if (style == "Gems") return createGemsMesh(styleWidth, OUTLINE)

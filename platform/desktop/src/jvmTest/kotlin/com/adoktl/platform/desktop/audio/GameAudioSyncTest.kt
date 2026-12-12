@@ -1,8 +1,10 @@
 package com.adoktl.platform.desktop.audio
 
+import com.adoktl.platform.desktop.session.resolvePlaybackElapsed
 import kotlin.math.roundToLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class GameAudioSyncTest {
 
@@ -55,5 +57,48 @@ class GameAudioSyncTest {
         // Frame 0 in outBuf must contain exact sum 5000 + 4000 = 9000, and frame 1 must be 0
         assertEquals(9000, readLeft(outBuf, 0))
         assertEquals(0, readLeft(outBuf, 1))
+    }
+
+    @Test
+    fun playbackClockNeverJumpsBackwardWhenHardwareAudioLagsOrStalls() {
+        val baseStart = 1_000_000_000_000L
+        val audioStart = baseStart
+        val lastElapsed = 10.000
+        val now = baseStart + 10_020_000_000L // wall = 10.020s
+
+        // Simulate SourceDataLine.longFramePosition stalling/dropping back to 8.0s mid-playback
+        val res = resolvePlaybackElapsed(
+            nowNanos = now,
+            startNanos = baseStart,
+            lastAudioStartNanos = audioStart,
+            lastPlayingElapsed = lastElapsed,
+            hwElapsed = 8.0,
+            audioRunning = true
+        )
+        assertTrue(res.elapsed >= lastElapsed, "Clock must never jump backward on audio lag (was ${res.elapsed})")
+
+        // Simulate 40ms after start/seek (< 90ms startup grace) while hardware audio lags behind wall
+        val graceNow = baseStart + 5_040_000_000L
+        val graceAudioStart = baseStart + 5_000_000_000L
+        val graceRes = resolvePlaybackElapsed(
+            nowNanos = graceNow,
+            startNanos = baseStart,
+            lastAudioStartNanos = graceAudioStart,
+            lastPlayingElapsed = 5.020,
+            hwElapsed = 4.960,
+            audioRunning = true
+        )
+        assertTrue(graceRes.elapsed >= 5.039, "Startup grace must hold smooth wall clock (was ${graceRes.elapsed})")
+
+        // Simulate audio genuinely ahead after a render stall -> catch forward cleanly
+        val aheadRes = resolvePlaybackElapsed(
+            nowNanos = now,
+            startNanos = baseStart,
+            lastAudioStartNanos = audioStart,
+            lastPlayingElapsed = lastElapsed,
+            hwElapsed = 10.250,
+            audioRunning = true
+        )
+        assertEquals(10.250, aheadRes.elapsed, 1e-4)
     }
 }

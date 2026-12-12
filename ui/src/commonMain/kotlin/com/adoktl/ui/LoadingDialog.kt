@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -13,32 +14,60 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.adoktl.ui.i18n.LocalStrings
+
+enum class TexturePromptChoice {
+    COMPRESS,
+    KEEP_ORIGINAL,
+    CANCEL
+}
+
+data class TextureCompressionPrompt(
+    val estimatedVramMb: Int,
+    val compressedVramMb: Int,
+    val availableVramMb: Int?,
+    val availableRamMb: Int,
+    val imageCount: Int,
+    val maxWidth: Int,
+    val maxHeight: Int,
+    val targetMaxEdge: Int,
+    val exceedsHardwareMaxTextureSize: Boolean = false
+)
 
 data class LevelLoadState(
     val visible: Boolean = false,
     val progress: Float = 0f,
     val stage: String = "",
     val detail: String = "",
-    val error: String? = null
+    val error: String? = null,
+    val texturePrompt: TextureCompressionPrompt? = null
 )
 
 @Composable
 fun LevelLoadingDialog(
     state: LevelLoadState,
-    onDismissError: () -> Unit = {}
+    onDismissError: () -> Unit = {},
+    onTexturePromptChoice: (TexturePromptChoice) -> Unit = {}
 ) {
     if (!state.visible) return
 
     val strings = LocalStrings.current
     val hasError = state.error != null
+    val prompt = state.texturePrompt
+    val hasPrompt = !hasError && prompt != null
     Dialog(
-        onDismissRequest = { if (hasError) onDismissError() },
+        onDismissRequest = {
+            when {
+                hasError -> onDismissError()
+                hasPrompt -> onTexturePromptChoice(TexturePromptChoice.CANCEL)
+            }
+        },
         properties = DialogProperties(
-            dismissOnBackPress = hasError,
+            dismissOnBackPress = hasError || hasPrompt,
             dismissOnClickOutside = false
         )
     ) {
@@ -46,7 +75,7 @@ fun LevelLoadingDialog(
             shape = AlertDialogDefaults.shape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             tonalElevation = AlertDialogDefaults.TonalElevation,
-            modifier = Modifier.widthIn(min = 320.dp, max = 440.dp)
+            modifier = Modifier.widthIn(min = 340.dp, max = 480.dp)
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -55,23 +84,38 @@ fun LevelLoadingDialog(
                         .padding(horizontal = 24.dp, vertical = 20.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (hasError) {
-                        Icon(
-                            imageVector = Icons.Default.ErrorOutline,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    } else {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.5.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                    when {
+                        hasError -> {
+                            Icon(
+                                imageVector = Icons.Default.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        hasPrompt -> {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        else -> {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.5.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        text = if (hasError) strings.loadFailed else strings.loadingLevel,
+                        text = when {
+                            hasError -> strings.loadFailed
+                            hasPrompt -> strings.vramWarningTitle
+                            else -> strings.loadingLevel
+                        },
                         style = MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.onBackground
                     )
@@ -85,86 +129,125 @@ fun LevelLoadingDialog(
                         .padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    if (hasPrompt && prompt != null) {
                         Text(
-                            text = if (state.stage.isBlank()) strings.preparing else strings.localizeLoadStage(state.stage),
+                            text = strings.vramWarningBody(
+                                prompt.estimatedVramMb,
+                                prompt.compressedVramMb,
+                                prompt.imageCount,
+                                prompt.maxWidth,
+                                prompt.maxHeight,
+                                prompt.targetMaxEdge,
+                                prompt.availableVramMb,
+                                prompt.availableRamMb,
+                                prompt.exceedsHardwareMaxTextureSize
+                            ),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (state.detail.isNotBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.secondaryContainer
-                            ) {
-                                Text(
-                                    text = strings.localizeLoadDetail(state.detail),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    if (hasError) {
-                        Text(
-                            text = state.error ?: strings.unknownError,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            FilledTonalButton(onClick = onDismissError) {
-                                Text(strings.back)
+                            TextButton(onClick = { onTexturePromptChoice(TexturePromptChoice.CANCEL) }) {
+                                Text(strings.cancel)
+                            }
+                            OutlinedButton(onClick = { onTexturePromptChoice(TexturePromptChoice.KEEP_ORIGINAL) }) {
+                                Text(strings.vramKeepOriginal)
+                            }
+                            Button(onClick = { onTexturePromptChoice(TexturePromptChoice.COMPRESS) }) {
+                                Text(strings.vramCompressContinue)
                             }
                         }
                     } else {
-                        val animatedProgress by animateFloatAsState(
-                            targetValue = state.progress.coerceIn(0f, 1f),
-                            animationSpec = tween(durationMillis = 180)
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = strings.progressLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "${(animatedProgress * 100).toInt()}%",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            LinearProgressIndicator(
-                                progress = { animatedProgress },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(4.dp)),
-                                color = MaterialTheme.colorScheme.primary,
-                                trackColor = MaterialTheme.colorScheme.surfaceVariant
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = if (state.stage.isBlank()) strings.preparing else strings.localizeLoadStage(state.stage),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
+                            if (state.detail.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    modifier = Modifier.widthIn(max = 175.dp)
+                                ) {
+                                    Text(
+                                        text = strings.localizeLoadDetail(state.detail),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
                         }
 
-                        Text(
-                            text = strings.loadingTip,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
-                        )
+                        if (hasError) {
+                            Text(
+                                text = state.error ?: strings.unknownError,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                FilledTonalButton(onClick = onDismissError) {
+                                    Text(strings.back)
+                                }
+                            }
+                        } else {
+                            val animatedProgress by animateFloatAsState(
+                                targetValue = state.progress.coerceIn(0f, 1f),
+                                animationSpec = tween(durationMillis = 180)
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = strings.progressLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "${(animatedProgress * 100).toInt()}%",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    progress = { animatedProgress },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(4.dp)),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                                )
+                            }
+
+                            Text(
+                                text = strings.loadingTip,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                            )
+                        }
                     }
                 }
             }

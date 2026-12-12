@@ -142,52 +142,63 @@ fun WelcomeScreen(
                         }
                     }
 
-                    if (recentFiles.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(24.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Spacer(modifier = Modifier.height(14.dp))
+                    RecentChartsSection(
+                        recentFiles = recentFiles,
+                        onRecentLevel = onRecentLevel
+                    )
+                }
+            }
+        }
+    }
+}
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.History,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = strings.recentCharts,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
+@Composable
+private fun RecentChartsSection(
+    recentFiles: List<String>,
+    onRecentLevel: (String) -> Unit
+) {
+    if (recentFiles.isEmpty()) return
+    val strings = LocalStrings.current
+    Spacer(modifier = Modifier.height(24.dp))
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    Spacer(modifier = Modifier.height(14.dp))
 
-                        Spacer(modifier = Modifier.height(10.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.History,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+            tint = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = strings.recentCharts,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary
+        )
+    }
 
-                        val recentShown = recentFiles.take(5)
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                recentShown.forEachIndexed { index, path ->
-                                    RecentChartRow(
-                                        path = path,
-                                        onClick = { onRecentLevel(path) }
-                                    )
-                                    if (index < recentShown.lastIndex) {
-                                        HorizontalDivider(
-                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+    Spacer(modifier = Modifier.height(10.dp))
+
+    val recentShown = recentFiles.take(5)
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            recentShown.forEachIndexed { index, path ->
+                RecentChartRow(
+                    path = path,
+                    onClick = { onRecentLevel(path) }
+                )
+                if (index < recentShown.lastIndex) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    )
                 }
             }
         }

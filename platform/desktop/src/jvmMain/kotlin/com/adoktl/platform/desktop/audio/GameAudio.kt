@@ -39,6 +39,7 @@ class GameAudio {
 
     // Unified single-stream mixer state (guarantees 0-sample drift between music and hitsounds)
     private val mixerLock = Any()
+    private val lineWriteLock = Any()
     private var mixerLine: SourceDataLine? = null
     private var mixerThread: Thread? = null
     @Volatile private var mixerRunning = false
@@ -49,6 +50,7 @@ class GameAudio {
     private var hitOriginFrames: Long = 0L
     private var anchorElapsedFrames: Long = 0L
     private var anchorLineFrame: Long = 0L
+    private var maxReportedElapsedFrames: Long = 0L
     private var pausedElapsedSeconds: Double = 0.0
     private var nextMixFrame: Long = 0L
     @Volatile private var mixGeneration: Long = 0L
@@ -85,35 +87,40 @@ class GameAudio {
     fun startUnifiedAt(elapsedSeconds: Double) {
         if (!hasMusic && !hasHitTrack) return
         ensureMixerLine()
-        synchronized(mixerLock) {
-            val line = mixerLine ?: return
-            mixGeneration++
-            mixerActive = false
-            line.stop()
-            line.flush()
-            val startFrame = (elapsedSeconds * SAMPLE_RATE_HZ).roundToLong()
-            anchorElapsedFrames = startFrame
-            nextMixFrame = startFrame
-            anchorLineFrame = line.longFramePosition
-            pausedElapsedSeconds = elapsedSeconds
-            mixerActive = true
-            line.start()
+        synchronized(lineWriteLock) {
+            synchronized(mixerLock) {
+                val line = mixerLine ?: return
+                mixGeneration++
+                mixerActive = false
+                line.stop()
+                line.flush()
+                val startFrame = (elapsedSeconds * SAMPLE_RATE_HZ).roundToLong()
+                anchorElapsedFrames = startFrame
+                maxReportedElapsedFrames = startFrame
+                nextMixFrame = startFrame
+                anchorLineFrame = line.longFramePosition
+                pausedElapsedSeconds = elapsedSeconds
+                mixerActive = true
+                line.start()
+            }
         }
     }
 
     fun pauseUnified() {
-        synchronized(mixerLock) {
-            val line = mixerLine
-            if (mixerActive && line != null) {
-                val played = (line.longFramePosition - anchorLineFrame).coerceAtLeast(0L)
-                pausedElapsedSeconds = (anchorElapsedFrames + played) / SAMPLE_RATE_HZ
-            }
-            mixerActive = false
-            mixGeneration++
-            try {
-                line?.stop()
-                line?.flush()
-            } catch (_: Exception) {
+        synchronized(lineWriteLock) {
+            synchronized(mixerLock) {
+                val line = mixerLine
+                if (mixerActive && line != null) {
+                    val played = (line.longFramePosition - anchorLineFrame).coerceAtLeast(0L)
+                    pausedElapsedSeconds = (anchorElapsedFrames + played) / SAMPLE_RATE_HZ
+                }
+                mixerActive = false
+                mixGeneration++
+                try {
+                    line?.stop()
+                    line?.flush()
+                } catch (_: Exception) {
+                }
             }
         }
     }
@@ -123,29 +130,40 @@ class GameAudio {
     }
 
     fun stopUnified() {
-        synchronized(mixerLock) {
-            mixerActive = false
-            mixGeneration++
-            pausedElapsedSeconds = 0.0
-            anchorElapsedFrames = 0L
-            nextMixFrame = 0L
-            try {
-                mixerLine?.stop()
-                mixerLine?.flush()
-            } catch (_: Exception) {
+        synchronized(lineWriteLock) {
+            synchronized(mixerLock) {
+                mixerActive = false
+                mixGeneration++
+                pausedElapsedSeconds = 0.0
+                anchorElapsedFrames = 0L
+                maxReportedElapsedFrames = 0L
+                nextMixFrame = 0L
+                try {
+                    mixerLine?.stop()
+                    mixerLine?.flush()
+                } catch (_: Exception) {
+                }
             }
         }
     }
 
     fun isUnifiedRunning(): Boolean = mixerActive && mixerLine != null
 
-    /** Hardware-accurate unified playback elapsed time in seconds, or null if mixer isn't active. */
+    /**
+     * Hardware-accurate unified playback elapsed time in seconds, or null if mixer isn't active
+     * or hardware audio consumption has not yet begun for the current stream generation.
+     */
     fun unifiedElapsedSeconds(): Double? {
         synchronized(mixerLock) {
             val line = mixerLine ?: return null
             if (!mixerActive) return null
-            val played = (line.longFramePosition - anchorLineFrame).coerceAtLeast(0L)
-            return (anchorElapsedFrames + played) / SAMPLE_RATE_HZ
+            val played = line.longFramePosition - anchorLineFrame
+            if (played <= 0L) return null
+            val currentFrames = anchorElapsedFrames + played
+            if (currentFrames > maxReportedElapsedFrames) {
+                maxReportedElapsedFrames = currentFrames
+            }
+            return maxReportedElapsedFrames / SAMPLE_RATE_HZ
         }
     }
 
@@ -217,6 +235,14 @@ class GameAudio {
                 continue
             }
 
+            if (line.available() < buf.size) {
+                try {
+                    Thread.sleep(2)
+                } catch (_: InterruptedException) {
+                }
+                continue
+            }
+
             // Fill chunk sample-for-sample with shared frame index (0.000 ms skew)
             mixPcmChunk(
                 outBuf = buf,
@@ -231,15 +257,20 @@ class GameAudio {
                 hitFrames = if (useHits) hLen else 0
             )
 
-            try {
-                line.write(buf, 0, buf.size)
-            } catch (_: Exception) {
-                continue
-            }
-
-            synchronized(mixerLock) {
-                if (mixGeneration == gen && mixerActive) {
-                    nextMixFrame = frameCursor + MIXER_CHUNK_FRAMES
+            synchronized(lineWriteLock) {
+                val stillValid = synchronized(mixerLock) {
+                    mixGeneration == gen && mixerActive && mixerLine === line
+                }
+                if (stillValid) {
+                    try {
+                        line.write(buf, 0, buf.size)
+                        synchronized(mixerLock) {
+                            if (mixGeneration == gen && mixerActive) {
+                                nextMixFrame = frameCursor + MIXER_CHUNK_FRAMES
+                            }
+                        }
+                    } catch (_: Exception) {
+                    }
                 }
             }
         }
@@ -569,10 +600,14 @@ class GameAudio {
             val rate = BufferUtils.createIntBuffer(1)
             val samples = STBVorbis.stb_vorbis_decode_memory(mem, channels, rate)
                 ?: throw IllegalStateException("stb_vorbis decode failed")
-            val frames = samples.remaining()
-            val arr = ShortArray(frames)
-            samples.get(arr)
-            return Pcm(arr, channels.get(0), rate.get(0))
+            try {
+                val frames = samples.remaining()
+                val arr = ShortArray(frames)
+                samples.get(arr)
+                return Pcm(arr, channels.get(0), rate.get(0))
+            } finally {
+                MemoryUtil.memFree(samples)
+            }
         } finally {
             MemoryUtil.memFree(mem)
         }

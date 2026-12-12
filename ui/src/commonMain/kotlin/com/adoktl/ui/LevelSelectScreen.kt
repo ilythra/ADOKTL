@@ -40,6 +40,8 @@ class GameControls {
     var showTimeline by mutableStateOf(true)
     var timelineCollapsed by mutableStateOf(false)
     var overlayDialogOpen by mutableStateOf(false)
+    var isFullscreen by mutableStateOf(false)
+    var onToggleFullscreen: () -> Unit = {}
     var appSettings by mutableStateOf(AppSettings())
 }
 

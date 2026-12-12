@@ -16,7 +16,8 @@ class PositionTrack(private val level: LevelData) {
         level.actions.filter { it.eventType == "PositionTrack" && isEventActive(it.rawData) }
             .groupBy { it.floor }
 
-    val tileCount: Int = level.angleData.size
+    val segCount: Int = level.angleData.size
+    val tileCount: Int = if (segCount > 0) segCount + 1 else 0
 
     val posX = DoubleArray(tileCount)
     val posY = DoubleArray(tileCount)
@@ -45,9 +46,9 @@ class PositionTrack(private val level: LevelData) {
         for (i in 0 until tileCount) {
             baseX[i] = px
             baseY[i] = py
-            val raw = level.angleData.getOrNull(i)
+            if (i >= segCount) continue
+            val raw = level.angleData[i]
             angle = when {
-                raw == null -> angle + 180.0
                 raw == 999.0 -> angle + 180.0
                 else -> raw
             }

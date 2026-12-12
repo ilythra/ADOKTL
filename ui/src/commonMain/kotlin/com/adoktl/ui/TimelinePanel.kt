@@ -103,6 +103,9 @@ private const val BASE_SUB_ROW_DP = 22f
 private const val MAX_SUB_ROW_DP = 36f
 private const val SCROLLBAR_HEIGHT_DP = 9f
 private const val HEADER_WIDTH_DP = 96f
+private const val MIN_TIMELINE_PPS = 8f
+private const val MAX_TIMELINE_PPS = 1600f
+private const val DEFAULT_TIMELINE_PPS = 80f
 
 private data class LaneMeta(
     val lane: Int,
@@ -145,7 +148,7 @@ fun TimelinePanel(
 
     var dockHeightDp by remember { mutableFloatStateOf(240f) }
     var followPlayhead by remember { mutableStateOf(true) }
-    var pixelsPerSecond by remember { mutableFloatStateOf(80f) }
+    var pixelsPerSecond by remember { mutableFloatStateOf(DEFAULT_TIMELINE_PPS) }
     var scrollTime by remember { mutableStateOf(0.0) }
     var viewportWidthPx by remember { mutableFloatStateOf(800f) }
     var lanesAreaHeightPx by remember { mutableFloatStateOf(120f) }
@@ -154,6 +157,30 @@ fun TimelinePanel(
 
     val duration = max(1.0, overview?.totalDuration ?: totalDuration)
     val isPlaying = playState == PlayState.PLAYING
+
+    fun zoomAtCursor(scrollDeltaY: Float, cursorX: Float) {
+        if (abs(scrollDeltaY) < 1e-4f) return
+        val mouseTime = scrollTime + (cursorX / pixelsPerSecond)
+        val factor = kotlin.math.exp((-scrollDeltaY.coerceIn(-6f, 6f)) * 0.18f)
+        val newPps = (pixelsPerSecond * factor).coerceIn(MIN_TIMELINE_PPS, MAX_TIMELINE_PPS)
+        val newVisSpan = (viewportWidthPx / newPps).toDouble()
+        val newScrollTime = (mouseTime - (cursorX / newPps))
+            .coerceIn(0.0, max(0.0, duration - newVisSpan * 0.3))
+        pixelsPerSecond = newPps
+        scrollTime = newScrollTime
+        if (isPlaying && followPlayhead && (currentTime < newScrollTime || currentTime > newScrollTime + newVisSpan)) {
+            followPlayhead = false
+        }
+    }
+
+    fun panHorizontally(panDelta: Float) {
+        if (abs(panDelta) < 1e-4f) return
+        val visSpan = (viewportWidthPx / pixelsPerSecond).toDouble()
+        val deltaSec = panDelta * (visSpan * 0.08).coerceAtLeast(0.15)
+        scrollTime = (scrollTime + deltaSec)
+            .coerceIn(0.0, max(0.0, duration - visSpan * 0.3))
+        if (isPlaying) followPlayhead = false
+    }
 
     LaunchedEffect(overview) {
         selectedClip = null
@@ -428,7 +455,7 @@ fun TimelinePanel(
                 // Zoom + Collapse controls
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
-                        onClick = { pixelsPerSecond = (pixelsPerSecond / 1.3f).coerceIn(10f, 600f) },
+                        onClick = { zoomAtCursor(1f, viewportWidthPx * 0.5f) },
                         modifier = Modifier.size(28.dp)
                     ) {
                         Icon(
@@ -441,19 +468,21 @@ fun TimelinePanel(
                     TextButton(
                         onClick = {
                             if (viewportWidthPx > 40f) {
-                                pixelsPerSecond = ((viewportWidthPx - 24f) / duration.toFloat()).coerceIn(10f, 600f)
+                                pixelsPerSecond = ((viewportWidthPx - 24f) / duration.toFloat())
+                                    .coerceIn(MIN_TIMELINE_PPS, MAX_TIMELINE_PPS)
                                 scrollTime = 0.0
                             }
                         },
                         modifier = Modifier.height(28.dp)
                     ) {
+                        val zoomPct = ((pixelsPerSecond / DEFAULT_TIMELINE_PPS) * 100f).roundToInt()
                         Text(
-                            text = strings.zoomFit,
-                            style = MaterialTheme.typography.labelSmall
+                            text = "${strings.zoomFit} · ${zoomPct}%",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
                         )
                     }
                     IconButton(
-                        onClick = { pixelsPerSecond = (pixelsPerSecond * 1.3f).coerceIn(10f, 600f) },
+                        onClick = { zoomAtCursor(-1f, viewportWidthPx * 0.5f) },
                         modifier = Modifier.size(28.dp)
                     ) {
                         Icon(
@@ -540,7 +569,7 @@ fun TimelinePanel(
                         .background(surfaceLowest)
                         .clipToBounds()
                         .onSizeChanged { viewportWidthPx = it.width.toFloat().coerceAtLeast(1f) }
-                        .pointerInput(duration, pixelsPerSecond, scrollTime) {
+                        .pointerInput(duration, pixelsPerSecond) {
                             awaitPointerEventScope {
                                 while (true) {
                                     val event = awaitPointerEvent()
@@ -548,18 +577,11 @@ fun TimelinePanel(
                                         val change = event.changes.firstOrNull() ?: continue
                                         val scrollY = change.scrollDelta.y
                                         val scrollX = change.scrollDelta.x
-                                        if (event.keyboardModifiers.isCtrlPressed || event.keyboardModifiers.isMetaPressed) {
-                                            val mouseTime = scrollTime + (change.position.x / pixelsPerSecond)
-                                            val zoomFactor = if (scrollY < 0f) 1.18f else 1f / 1.18f
-                                            val newPps = (pixelsPerSecond * zoomFactor).coerceIn(10f, 600f)
-                                            pixelsPerSecond = newPps
-                                            scrollTime = max(0.0, mouseTime - (change.position.x / newPps))
-                                        } else {
+                                        if (event.keyboardModifiers.isShiftPressed || abs(scrollX) > abs(scrollY)) {
                                             val panDelta = if (abs(scrollX) > abs(scrollY)) scrollX else scrollY
-                                            val visSpan = (viewportWidthPx / pixelsPerSecond).toDouble()
-                                            val deltaSec = panDelta * (visSpan * 0.08).coerceAtLeast(0.15)
-                                            scrollTime = (scrollTime + deltaSec)
-                                                .coerceIn(0.0, max(0.0, duration - visSpan * 0.3))
+                                            panHorizontally(panDelta)
+                                        } else {
+                                            zoomAtCursor(scrollY, change.position.x)
                                         }
                                         change.consume()
                                     }
@@ -629,7 +651,7 @@ fun TimelinePanel(
                                     end = Offset(x, rulerPx),
                                     strokeWidth = 1f
                                 )
-                                val label = formatRulerTime(tickTime, tickStep < 1.0)
+                                val label = formatRulerTime(tickTime, tickStep)
                                 val measured = textMeasurer.measure(label, rulerLabelStyle)
                                 if (x + measured.size.width < w) {
                                     drawText(
@@ -802,7 +824,7 @@ fun TimelinePanel(
                             .height(totalLanesContentDp.dp)
                             .background(surfaceLowest)
                             .clipToBounds()
-                            .pointerInput(overview, duration, pixelsPerSecond, scrollTime) {
+                            .pointerInput(overview, duration, pixelsPerSecond) {
                                 awaitPointerEventScope {
                                     while (true) {
                                         val event = awaitPointerEvent()
@@ -810,29 +832,21 @@ fun TimelinePanel(
                                             val change = event.changes.firstOrNull() ?: continue
                                             val scrollY = change.scrollDelta.y
                                             val scrollX = change.scrollDelta.x
-                                            if (event.keyboardModifiers.isCtrlPressed || event.keyboardModifiers.isMetaPressed) {
-                                                val mouseTime = scrollTime + (change.position.x / pixelsPerSecond)
-                                                val zoomFactor = if (scrollY < 0f) 1.18f else 1f / 1.18f
-                                                val newPps = (pixelsPerSecond * zoomFactor).coerceIn(10f, 600f)
-                                                pixelsPerSecond = newPps
-                                                scrollTime = max(0.0, mouseTime - (change.position.x / newPps))
-                                                change.consume()
-                                            } else if (
-                                                vScrollState.maxValue > 0 &&
-                                                (event.keyboardModifiers.isShiftPressed || event.keyboardModifiers.isAltPressed)
-                                            ) {
-                                                coroutineScope.launch {
-                                                    vScrollState.scrollBy(scrollY * 42f)
+                                            when {
+                                                event.keyboardModifiers.isAltPressed && vScrollState.maxValue > 0 -> {
+                                                    coroutineScope.launch {
+                                                        vScrollState.scrollBy(scrollY * 42f)
+                                                    }
                                                 }
-                                                change.consume()
-                                            } else if (abs(scrollX) > 0.01f || vScrollState.maxValue == 0) {
-                                                val panDelta = if (abs(scrollX) > abs(scrollY)) scrollX else scrollY
-                                                val visSpan = (viewportWidthPx / pixelsPerSecond).toDouble()
-                                                val deltaSec = panDelta * (visSpan * 0.08).coerceAtLeast(0.15)
-                                                scrollTime = (scrollTime + deltaSec)
-                                                    .coerceIn(0.0, max(0.0, duration - visSpan * 0.3))
-                                                change.consume()
+                                                event.keyboardModifiers.isShiftPressed || abs(scrollX) > abs(scrollY) -> {
+                                                    val panDelta = if (abs(scrollX) > abs(scrollY)) scrollX else scrollY
+                                                    panHorizontally(panDelta)
+                                                }
+                                                else -> {
+                                                    zoomAtCursor(scrollY, change.position.x)
+                                                }
                                             }
+                                            change.consume()
                                         }
                                     }
                                 }
@@ -1303,21 +1317,28 @@ private fun CollapsedTimelineBar(
 }
 
 private fun pickTickStep(pixelsPerSecond: Float): Double {
-    val candidates = doubleArrayOf(0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0)
+    val candidates = doubleArrayOf(0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0)
     for (step in candidates) {
         if (step * pixelsPerSecond >= 64f) return step
     }
     return 120.0
 }
 
-private fun formatRulerTime(seconds: Double, showTenths: Boolean): String {
+private fun formatRulerTime(seconds: Double, tickStep: Double): String {
+    if (tickStep < 0.25) {
+        val totalCs = max(0, (seconds * 100.0).roundToInt())
+        val mins = totalCs / 6000
+        val secs = (totalCs % 6000) / 100
+        val cs = totalCs % 100
+        return "${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}.${cs.toString().padStart(2, '0')}"
+    }
     val totalTenths = max(0, (seconds * 10.0).roundToInt())
     val mins = totalTenths / 600
     val secs = (totalTenths % 600) / 10
     val tenths = totalTenths % 10
     val mStr = mins.toString().padStart(2, '0')
     val sStr = secs.toString().padStart(2, '0')
-    return if (showTenths) "$mStr:$sStr.$tenths" else "$mStr:$sStr"
+    return if (tickStep < 1.0) "$mStr:$sStr.$tenths" else "$mStr:$sStr"
 }
 
 private fun formatTimecode(seconds: Double): String {

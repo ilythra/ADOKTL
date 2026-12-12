@@ -7,35 +7,132 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.adoktl.platform.desktop.session.LevelSession
+import com.adoktl.platform.desktop.ui.BorderlessFullscreenController
 import com.adoktl.platform.desktop.ui.GameViewport
 import com.adoktl.platform.desktop.ui.NativeFilePicker
 import com.adoktl.ui.ADOKTLApp
 import com.adoktl.ui.FilePickResult
 import com.adoktl.util.DebugLog
+import java.awt.Frame
 import java.io.File
+import javax.swing.SwingUtilities
 
 fun main() = application {
     val autoLevel = System.getenv("ADOKTL_LEVEL")?.let { File(it) }?.takeIf { it.isFile }
+    val envTopmost = System.getenv("ADOKTL_TOPMOST") == "1"
+    val windowState = rememberWindowState(size = DpSize(1120.dp, 760.dp))
+    var hostFrame by remember { mutableStateOf<java.awt.Window?>(null) }
+    var isFullscreen by remember { mutableStateOf(false) }
+    var lastToggleNanos by remember { mutableStateOf(0L) }
+    var activeSession by remember { mutableStateOf<LevelSession?>(null) }
+
+    lateinit var exitFullscreenRef: () -> Unit
+    val fullscreenController = remember {
+        BorderlessFullscreenController(onExitClicked = { exitFullscreenRef() })
+    }
+
+    fun applyBorderlessFullscreen(enter: Boolean) {
+        val frame = hostFrame as? Frame
+        if (frame == null) {
+            windowState.placement = if (enter) WindowPlacement.Maximized else WindowPlacement.Floating
+            isFullscreen = enter
+            return
+        }
+        if (enter == isFullscreen) return
+        if (enter) {
+            isFullscreen = true
+            fullscreenController.enter(frame, envTopmost) {
+                activeSession?.focusViewport()
+            }
+        } else {
+            isFullscreen = false
+            fullscreenController.exit(frame, envTopmost) {
+                activeSession?.focusViewport()
+            }
+        }
+    }
+
+    fun toggleFullscreen() {
+        val now = System.nanoTime()
+        if (now - lastToggleNanos < 180_000_000L) return
+        lastToggleNanos = now
+        val target = !isFullscreen
+        SwingUtilities.invokeLater { applyBorderlessFullscreen(target) }
+    }
+
+    fun exitFullscreen() {
+        if (!isFullscreen) return
+        val now = System.nanoTime()
+        if (now - lastToggleNanos < 180_000_000L) return
+        lastToggleNanos = now
+        SwingUtilities.invokeLater { applyBorderlessFullscreen(false) }
+    }
+    exitFullscreenRef = ::exitFullscreen
+
+    DisposableEffect(Unit) {
+        onDispose { fullscreenController.dispose() }
+    }
+
     Window(
-        onCloseRequest = ::exitApplication,
+        onCloseRequest = {
+            fullscreenController.dispose()
+            exitApplication()
+        },
         title = "Alone Dance of Kotlin",
-        state = rememberWindowState(size = DpSize(1120.dp, 760.dp)),
-        alwaysOnTop = System.getenv("ADOKTL_TOPMOST") == "1"
+        state = windowState,
+        alwaysOnTop = envTopmost,
+        onPreviewKeyEvent = { event ->
+            if (event.type != KeyEventType.KeyDown) {
+                false
+            } else {
+                when {
+                    event.key == Key.F11 || (event.key == Key.Enter && event.isAltPressed) -> {
+                        toggleFullscreen()
+                        true
+                    }
+                    event.key == Key.Escape && isFullscreen -> {
+                        exitFullscreen()
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
     ) {
+        hostFrame = window
+        LaunchedEffect(window) {
+            val bg = java.awt.Color(14, 19, 27)
+            window.background = bg
+            window.contentPane.background = bg
+        }
+        LaunchedEffect(isFullscreen) {
+            fullscreenController.updateOverlayVisibility(hostFrame as? Frame, isFullscreen)
+        }
         ADOKTLApp(
             initialLevelJson = null,
             initialTitle = autoLevel?.name ?: "",
             initialBaseDir = autoLevel?.parentFile?.absolutePath,
             initialFilePath = autoLevel?.absolutePath,
+            isFullscreen = isFullscreen,
+            onToggleFullscreen = ::toggleFullscreen,
             onPickLevel = { onResult ->
                 NativeFilePicker.pickAdofaiFile(
                     onSelected = { file ->
@@ -59,14 +156,26 @@ fun main() = application {
                     LevelSession(levelJson, baseDir, levelFilePath = filePath)
                 }
                 LaunchedEffect(session) {
+                    activeSession = session
                     controls.togglePause = { session.togglePlayPause() }
                     controls.restart = { session.restart() }
                     controls.seekTo = { t, scrubbing -> session.seekTo(t, scrubbing) }
                     controls.stepTile = { d -> session.stepTile(d) }
                     controls.setManual = { m -> session.setManualMode(m) }
+                    session.onToggleFullscreen = ::toggleFullscreen
+                    session.onExitFullscreen = ::exitFullscreen
                 }
                 DisposableEffect(session) {
-                    onDispose { session.dispose() }
+                    onDispose {
+                        if (activeSession === session) activeSession = null
+                        session.dispose()
+                    }
+                }
+                LaunchedEffect(isFullscreen, controls.overlayDialogOpen) {
+                    fullscreenController.updateOverlayVisibility(
+                        hostFrame as? Frame,
+                        isFullscreen && !controls.overlayDialogOpen
+                    )
                 }
                 GameViewport(
                     session = session,
@@ -74,9 +183,11 @@ fun main() = application {
                     showTimeline = controls.showTimeline,
                     timelineCollapsed = controls.timelineCollapsed,
                     overlayBlocking = controls.overlayDialogOpen,
+                    isFullscreen = isFullscreen,
                     onToggleTimelineCollapse = {
                         controls.timelineCollapsed = !controls.timelineCollapsed
                     },
+                    onToggleFullscreen = ::toggleFullscreen,
                     onBack = { controls.onBack() }
                 )
             }

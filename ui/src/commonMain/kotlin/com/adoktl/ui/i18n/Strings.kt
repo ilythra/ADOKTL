@@ -42,6 +42,8 @@ data class Strings(
     val hideTimeline: String,
     val collapseTimeline: String,
     val expandTimeline: String,
+    val fullscreen: String,
+    val exitFullscreen: String,
 
     // Viewport HUD
     val statePreview: String,
@@ -51,6 +53,7 @@ data class Strings(
     val stateDead: String,
     val fpsUnit: String,
     val bpmUnit: String,
+    val multiPlanetBadge: (Int) -> String,
     val tileCounter: (current: Int, total: Int) -> String,
     val previewHint: String,
     val resetCamera: String,
@@ -84,12 +87,30 @@ data class Strings(
     val stageLoadingMusic: String,
     val stageLoadingHitsounds: String,
     val stageSynthesizingHitsounds: String,
+    val stageDecodingTextures: String,
+    val stageUploadingTextures: String,
     val stageInitializingPreview: String,
     val stageReady: String,
     val stageFailed: String,
+    val stageWaitingTextureDecision: String,
+    val vramWarningTitle: String,
+    val vramWarningBody: (
+        estimatedMb: Int,
+        compressedMb: Int,
+        imageCount: Int,
+        maxW: Int,
+        maxH: Int,
+        targetMaxEdge: Int,
+        availableVramMb: Int?,
+        availableRamMb: Int,
+        exceedsMaxTex: Boolean
+    ) -> String,
+    val vramCompressContinue: String,
+    val vramKeepOriginal: String,
     val detailNoAudio: String,
     val detailTiles: (String) -> String,
     val detailHits: (String) -> String,
+    val detailImages: (String) -> String,
 
     // Timeline Panel
     val resizeTimeline: String,
@@ -158,9 +179,12 @@ data class Strings(
         "Loading music" -> stageLoadingMusic
         "Loading hitsounds" -> stageLoadingHitsounds
         "Synthesizing hitsounds" -> stageSynthesizingHitsounds
+        "Loading textures" -> stageDecodingTextures
+        "Uploading GPU textures" -> stageUploadingTextures
         "Initializing preview" -> stageInitializingPreview
         "Ready" -> stageReady
         "Failed to load level" -> stageFailed
+        "Waiting for texture compression choice" -> stageWaitingTextureDecision
         else -> raw
     }
 
@@ -168,6 +192,7 @@ data class Strings(
         raw == "No audio" -> detailNoAudio
         raw.endsWith(" tiles") -> detailTiles(raw.removeSuffix(" tiles"))
         raw.endsWith(" hits") -> detailHits(raw.removeSuffix(" hits"))
+        raw.endsWith(" images") -> detailImages(raw.removeSuffix(" images"))
         else -> raw
     }
 }
@@ -190,6 +215,8 @@ val EnStrings = Strings(
     hideTimeline = "Hide timeline (clean playback / recording)",
     collapseTimeline = "Collapse timeline",
     expandTimeline = "Expand timeline",
+    fullscreen = "Fullscreen (F11 / Alt+Enter)",
+    exitFullscreen = "Exit fullscreen (F11 / Esc)",
     statePreview = "PREVIEW",
     statePlaying = "PLAYING",
     statePaused = "PAUSED",
@@ -197,6 +224,7 @@ val EnStrings = Strings(
     stateDead = "DEAD",
     fpsUnit = "FPS",
     bpmUnit = "BPM",
+    multiPlanetBadge = { n -> "${n}P" },
     tileCounter = { cur, total -> "Tile $cur/$total" },
     previewHint = "Drag to pan · Wheel zoom · Space to play",
     resetCamera = "Reset Cam",
@@ -226,12 +254,32 @@ val EnStrings = Strings(
     stageLoadingMusic = "Loading music",
     stageLoadingHitsounds = "Loading hitsounds",
     stageSynthesizingHitsounds = "Synthesizing hitsounds",
+    stageDecodingTextures = "Loading decoration textures",
+    stageUploadingTextures = "Uploading GPU textures",
     stageInitializingPreview = "Initializing preview",
     stageReady = "Ready",
     stageFailed = "Failed to load level",
+    stageWaitingTextureDecision = "Waiting for confirmation",
+    vramWarningTitle = "Insufficient Texture Memory",
+    vramWarningBody = { estMb, compMb, count, maxW, maxH, maxEdge, vramMb, ramMb, exceedsMax ->
+        val memLine = if (vramMb != null) {
+            "Available VRAM: ~${vramMb} MB · Free RAM: ~${ramMb} MB."
+        } else {
+            "Available memory: ~${ramMb} MB."
+        }
+        val capNote = if (exceedsMax) {
+            "\nNote: Some textures exceed the GPU's maximum texture dimension and may fail or crash without compression."
+        } else ""
+        "This chart uses $count texture(s) (up to ${maxW}×${maxH}) requiring ~${estMb} MB of uncompressed GPU/RAM memory, which may exceed available capacity and cause a crash.\n" +
+            "$memLine\n" +
+            "Compressing textures above ${maxEdge}px reduces usage to ~${compMb} MB while keeping visual scale identical.$capNote"
+    },
+    vramCompressContinue = "Compress & Continue",
+    vramKeepOriginal = "Keep Original",
     detailNoAudio = "No audio",
     detailTiles = { count -> "$count tiles" },
     detailHits = { count -> "$count hits" },
+    detailImages = { count -> "$count images" },
     resizeTimeline = "Resize timeline",
     play = "Play",
     pause = "Pause",
@@ -305,6 +353,8 @@ val ZhCnStrings = Strings(
     hideTimeline = "隐藏时间轴（纯净播放 / 录制）",
     collapseTimeline = "折叠时间轴",
     expandTimeline = "展开时间轴",
+    fullscreen = "全屏 (F11 / Alt+Enter)",
+    exitFullscreen = "退出全屏 (F11 / Esc)",
     statePreview = "自由预览",
     statePlaying = "播放中",
     statePaused = "已暂停",
@@ -312,6 +362,7 @@ val ZhCnStrings = Strings(
     stateDead = "失败",
     fpsUnit = "FPS",
     bpmUnit = "BPM",
+    multiPlanetBadge = { n -> "$n 星球" },
     tileCounter = { cur, total -> "第 $cur/$total 砖" },
     previewHint = "拖拽平移 · 滚轮缩放 · 空格开始播放",
     resetCamera = "重置视角",
@@ -341,12 +392,32 @@ val ZhCnStrings = Strings(
     stageLoadingMusic = "加载音乐文件",
     stageLoadingHitsounds = "加载打击音效",
     stageSynthesizingHitsounds = "预合成打击音轨",
+    stageDecodingTextures = "解码装饰与背景贴图",
+    stageUploadingTextures = "上传 GPU 纹理",
     stageInitializingPreview = "初始化预览视口",
     stageReady = "加载完成",
     stageFailed = "谱面加载失败",
+    stageWaitingTextureDecision = "等待纹理压缩确认",
+    vramWarningTitle = "显存 / 内存可能不足",
+    vramWarningBody = { estMb, compMb, count, maxW, maxH, maxEdge, vramMb, ramMb, exceedsMax ->
+        val memLine = if (vramMb != null) {
+            "当前可用显存约 ${vramMb} MB · 可用内存约 ${ramMb} MB。"
+        } else {
+            "当前可用内存约 ${ramMb} MB。"
+        }
+        val capNote = if (exceedsMax) {
+            "\n注意：存在超过当前显卡最大纹理尺寸限制的贴图，不压缩可能无法显示或直接崩溃。"
+        } else ""
+        "当前谱面包含 $count 张贴图（最大 ${maxW}×${maxH}），未压缩需占用约 ${estMb} MB 显存与内存，继续加载可能因爆内存而崩溃。\n" +
+            "$memLine\n" +
+            "将超大纹理限制在 ${maxEdge}px 以内可降至约 ${compMb} MB，且世界尺寸与排版比例保持不变。$capNote"
+    },
+    vramCompressContinue = "压缩纹理并继续",
+    vramKeepOriginal = "保持原图加载",
     detailNoAudio = "无音频",
     detailTiles = { count -> "$count 块砖" },
     detailHits = { count -> "$count 拍击" },
+    detailImages = { count -> "$count 项资源" },
     resizeTimeline = "调整时间轴高度",
     play = "播放",
     pause = "暂停",

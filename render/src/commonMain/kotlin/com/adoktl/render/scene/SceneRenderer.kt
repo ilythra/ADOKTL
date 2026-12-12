@@ -3,15 +3,31 @@ package com.adoktl.render.scene
 import com.adoktl.engine.MeshData
 import com.adoktl.engine.TileMeshGenerator
 import com.adoktl.math.Mat4
+import com.adoktl.play.DecorationBlend
+import com.adoktl.play.DecorationKind
+import com.adoktl.play.DecorationMasking
+import com.adoktl.play.DecorationPlanetLook
+import com.adoktl.play.DecorationRenderItem
+import com.adoktl.play.FilterRenderSlot
+import com.adoktl.play.FilterSlotKind
+import com.adoktl.play.FlashRenderState
 import com.adoktl.play.FrameSnapshot
+import com.adoktl.play.MultiPlanetRenderState
 import com.adoktl.play.PlanetState
+import com.adoktl.play.ScreenEffectState
 import com.adoktl.play.TileRenderInfo
 import com.adoktl.render.gfx.*
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Backend-independent game scene renderer. It turns a [FrameSnapshot] into
@@ -20,16 +36,37 @@ import kotlin.math.roundToInt
 class SceneRenderer(private val device: GfxDevice) {
 
     private val tilePipeline: GfxPipeline
+    private val objectTilePipeline: GfxPipeline
     private val spritePipeline: GfxPipeline
     private val trailPipeline: GfxPipeline
     private val flashPipeline: GfxPipeline
     private val holdPipeline: GfxPipeline
+    private val decoPremulPipeline: GfxPipeline
+    private val decoScreenPipeline: GfxPipeline
+    private val decoMultiplyPipeline: GfxPipeline
+    private val decoOpaquePipeline: GfxPipeline
+    private val screenEffectPipeline: GfxPipeline
+    private val filterPipelines = HashMap<String, GfxPipeline?>()
 
     private val tileBatches = HashMap<String, TileBatch>()
+    private val objectTileBatches = HashMap<String, TileBatch>()
     private val holdMeshes = HashMap<Int, GfxMesh>()
     private val planetMesh: GfxMesh
     private val flashMesh: GfxMesh
+    private val fullscreenMesh: GfxMesh
     private val identity = Mat4.identity()
+
+    private var sceneTarget: GfxRenderTarget? = null
+    private var pingTarget: GfxRenderTarget? = null
+    private var pongTarget: GfxRenderTarget? = null
+    private var grabTarget: GfxRenderTarget? = null
+    private var bloomTargetA: GfxRenderTarget? = null
+    private var bloomTargetB: GfxRenderTarget? = null
+    private var homHistoryTarget: GfxRenderTarget? = null
+    private var homHistoryValid = false
+    private val decoMat = FloatArray(16)
+    private val maskInvScratch = Array(4) { FloatArray(16) }
+    private val matchedMasksScratch = ArrayList<MaskMatch>(4)
 
     var assets: SceneAssets = SceneAssets()
         private set
@@ -41,6 +78,13 @@ class SceneRenderer(private val device: GfxDevice) {
     private val trailIndices = TrailBuilder.IntList(8192)
     private var trailVertexBuffer: GfxBuffer? = null
     private var trailIndexBuffer: GfxBuffer? = null
+
+    private val indicatorVertices = TrailBuilder.FloatList(4096)
+    private val indicatorIndices = TrailBuilder.IntList(2048)
+    private var indicatorVertexBuffer: GfxBuffer? = null
+    private var indicatorIndexBuffer: GfxBuffer? = null
+    private var indicatorSpriteInstances = FloatArray(64 * 20)
+    private var indicatorSpriteBuffer: GfxBuffer? = null
 
     private val viewProj = FloatArray(16)
     private val ortho = FloatArray(16)
@@ -63,6 +107,16 @@ class SceneRenderer(private val device: GfxDevice) {
                 blend = GfxBlendMode.ALPHA,
                 depthTest = true,
                 depthWrite = true
+            )
+        )
+        objectTilePipeline = device.createPipeline(
+            GfxPipelineDesc(
+                key = GfxPipelineKey.TILE,
+                vertexLayout = TILE_VERTEX_LAYOUT,
+                instanceLayout = TILE_INSTANCE_LAYOUT,
+                blend = GfxBlendMode.ALPHA,
+                depthTest = false,
+                depthWrite = false
             )
         )
         spritePipeline = device.createPipeline(
@@ -105,8 +159,59 @@ class SceneRenderer(private val device: GfxDevice) {
                 depthWrite = false
             )
         )
+        decoPremulPipeline = device.createPipeline(
+            GfxPipelineDesc(
+                key = GfxPipelineKey.DECO,
+                vertexLayout = SPRITE_VERTEX_LAYOUT,
+                instanceLayout = null,
+                blend = GfxBlendMode.PREMULTIPLIED,
+                depthTest = false,
+                depthWrite = false
+            )
+        )
+        decoScreenPipeline = device.createPipeline(
+            GfxPipelineDesc(
+                key = GfxPipelineKey.DECO,
+                vertexLayout = SPRITE_VERTEX_LAYOUT,
+                instanceLayout = null,
+                blend = GfxBlendMode.SCREEN,
+                depthTest = false,
+                depthWrite = false
+            )
+        )
+        decoMultiplyPipeline = device.createPipeline(
+            GfxPipelineDesc(
+                key = GfxPipelineKey.DECO,
+                vertexLayout = SPRITE_VERTEX_LAYOUT,
+                instanceLayout = null,
+                blend = GfxBlendMode.MULTIPLY,
+                depthTest = false,
+                depthWrite = false
+            )
+        )
+        decoOpaquePipeline = device.createPipeline(
+            GfxPipelineDesc(
+                key = GfxPipelineKey.DECO,
+                vertexLayout = SPRITE_VERTEX_LAYOUT,
+                instanceLayout = null,
+                blend = GfxBlendMode.OPAQUE,
+                depthTest = false,
+                depthWrite = false
+            )
+        )
+        screenEffectPipeline = device.createPipeline(
+            GfxPipelineDesc(
+                key = GfxPipelineKey.SCREEN_EFFECT,
+                vertexLayout = SPRITE_VERTEX_LAYOUT,
+                instanceLayout = null,
+                blend = GfxBlendMode.OPAQUE,
+                depthTest = false,
+                depthWrite = false
+            )
+        )
         planetMesh = createPlanetMesh()
         flashMesh = createFlashMesh()
+        fullscreenMesh = createFullscreenMesh()
         planetInstanceBuffer = device.createBuffer(
             GfxBufferDesc(GfxBufferKind.INSTANCE, GfxBufferUsage.DYNAMIC, planetInstances.size * 4)
         )
@@ -117,26 +222,932 @@ class SceneRenderer(private val device: GfxDevice) {
         viewportHeight = max(1, height)
         device.beginFrame(
             GfxViewport(0, 0, viewportWidth, viewportHeight),
-            GfxClearColor(
-                ((clear shr 16) and 0xFF) / 255f,
-                ((clear shr 8) and 0xFF) / 255f,
-                (clear and 0xFF) / 255f,
-                ((clear ushr 24) and 0xFF) / 255f
-            )
+            argbToClear(clear)
         )
     }
 
     fun render(snapshot: FrameSnapshot) {
         updateCamera(snapshot)
-        device.setCamera(viewProj)
+        val screen = snapshot.screen
+        val hasActiveFgPostFx = hasActiveForegroundPostFx(snapshot)
+        val hasBgFilters = snapshot.backgroundFilters.isNotEmpty()
+        val hasReadbackBlend = hasScreenReadbackBlend(snapshot.backDecorations) ||
+            hasScreenReadbackBlend(snapshot.frontDecorations)
+        val needsOffscreen = screen.hallOfMirrors || hasActiveFgPostFx || hasBgFilters || hasReadbackBlend
 
-        val flash = snapshot.flash
-        if (flash != null && flash.background) drawFlash(flash)
+        val offscreenReady = if (needsOffscreen) ensureOffscreenTargets(screen.bloom, screen.hallOfMirrors, hasReadbackBlend) else false
+        if (!offscreenReady) {
+            if (!screen.hallOfMirrors) homHistoryValid = false
+            device.setCamera(viewProj)
+            drawBackgroundLayers(snapshot)
+            drawDecorations(snapshot, snapshot.backDecorations, snapshot.decorationMasks, currentTarget = null)
+            drawTiles(snapshot.tiles)
+            drawDecorations(snapshot, snapshot.frontDecorations, snapshot.decorationMasks, currentTarget = null, syncFilter = true)
+            drawTrails(snapshot)
+            drawHolds(snapshot.holds)
+            drawMultiPlanetIndicator(snapshot)
+            drawPlanets(snapshot.planets, snapshot.timeInLevel)
+            drawDecorations(snapshot, snapshot.frontDecorations, snapshot.decorationMasks, currentTarget = null, syncFilter = false)
+            drawForegroundFlash(snapshot)
+            return
+        }
+
+        val fullVp = GfxViewport(0, 0, viewportWidth, viewportHeight)
+        var currentTarget = sceneTarget!!
+        var scratchTarget = pingTarget!!
+
+        if (screen.hallOfMirrors && homHistoryValid && homHistoryTarget != null) {
+            device.bindRenderTarget(currentTarget, fullVp, GfxClearColor(0f, 0f, 0f, 1f))
+            blitScreenEffectCopy(homHistoryTarget!!.colorTexture)
+        } else {
+            device.bindRenderTarget(currentTarget, fullVp, argbToClear(screen.background.color))
+        }
+
+        device.setCamera(viewProj)
+        drawBackgroundLayers(snapshot)
+
+        if (snapshot.backgroundFilters.isNotEmpty()) {
+            for (slot in snapshot.backgroundFilters) {
+                val (src, dst) = runFilterSlot(slot, currentTarget, scratchTarget)
+                currentTarget = src
+                scratchTarget = dst
+            }
+            device.bindRenderTarget(currentTarget, fullVp, null)
+            device.setCamera(viewProj)
+        }
+
+        drawDecorations(snapshot, snapshot.backDecorations, snapshot.decorationMasks, currentTarget = currentTarget)
         drawTiles(snapshot.tiles)
+        drawDecorations(snapshot, snapshot.frontDecorations, snapshot.decorationMasks, currentTarget = currentTarget, syncFilter = true)
         drawTrails(snapshot)
         drawHolds(snapshot.holds)
+        drawMultiPlanetIndicator(snapshot)
         drawPlanets(snapshot.planets, snapshot.timeInLevel)
-        if (flash != null && !flash.background) drawFlash(flash)
+        drawDecorations(snapshot, snapshot.frontDecorations, snapshot.decorationMasks, currentTarget = currentTarget, syncFilter = false)
+        drawForegroundFlash(snapshot)
+
+        if (screen.hallOfMirrors && homHistoryTarget != null) {
+            device.copyRenderTarget(currentTarget, homHistoryTarget)
+            homHistoryValid = true
+            device.bindRenderTarget(currentTarget, fullVp, null)
+        } else {
+            homHistoryValid = false
+        }
+
+        if (hasActiveFgPostFx) {
+            for (slot in snapshot.foregroundFilters) {
+                val (nextCur, nextScratch) = when (slot.kind) {
+                    FilterSlotKind.ScreenTile -> applyScreenTile(screen, currentTarget, scratchTarget)
+                    FilterSlotKind.Bloom -> applyBloom(screen, currentTarget, scratchTarget)
+                    FilterSlotKind.ScreenScroll -> applyScreenScroll(screen, currentTarget, scratchTarget)
+                    FilterSlotKind.Filter, FilterSlotKind.MotionBlur, FilterSlotKind.Tunnel ->
+                        runFilterSlot(slot, currentTarget, scratchTarget)
+                    FilterSlotKind.Petals -> currentTarget to scratchTarget
+                }
+                currentTarget = nextCur
+                scratchTarget = nextScratch
+            }
+        }
+
+        device.bindRenderTarget(null, fullVp, null)
+        blitScreenEffectCopy(currentTarget.colorTexture)
+        device.setCamera(viewProj)
+    }
+
+    private fun argbToClear(argb: Int): GfxClearColor = GfxClearColor(
+        ((argb shr 16) and 0xFF) / 255f,
+        ((argb shr 8) and 0xFF) / 255f,
+        (argb and 0xFF) / 255f,
+        ((argb ushr 24) and 0xFF) / 255f
+    )
+
+    private fun hasActiveForegroundPostFx(snapshot: FrameSnapshot): Boolean {
+        val s = snapshot.screen
+        if (s.bloom && s.bloomIntensity > 1e-4f) return true
+        if (s.scroll && (abs(s.scrollX) > 1e-5f || abs(s.scrollY) > 1e-5f)) return true
+        if (abs(s.tileX - 1f) > 1e-4f || abs(s.tileY - 1f) > 1e-4f) return true
+        return snapshot.foregroundFilters.any {
+            it.kind != FilterSlotKind.ScreenTile &&
+                it.kind != FilterSlotKind.Bloom &&
+                it.kind != FilterSlotKind.ScreenScroll &&
+                it.kind != FilterSlotKind.Petals
+        }
+    }
+
+    private fun hasScreenReadbackBlend(items: List<DecorationRenderItem>): Boolean {
+        for (item in items) {
+            when (item.blend) {
+                DecorationBlend.Overlay, DecorationBlend.SoftLight, DecorationBlend.Difference -> return true
+                else -> {}
+            }
+        }
+        return false
+    }
+
+    private fun ensureOffscreenTargets(
+        needsBloom: Boolean,
+        needsHom: Boolean,
+        needsGrab: Boolean
+    ): Boolean {
+        val st = sceneTarget?.let { device.resizeRenderTarget(it, viewportWidth, viewportHeight) }
+            ?: device.createRenderTarget(viewportWidth, viewportHeight, withDepth = true, linearFilter = true)
+            ?: return false
+        sceneTarget = st
+        pingTarget = pingTarget?.let { device.resizeRenderTarget(it, viewportWidth, viewportHeight) }
+            ?: device.createRenderTarget(viewportWidth, viewportHeight, withDepth = false, linearFilter = true)
+        pongTarget = pongTarget?.let { device.resizeRenderTarget(it, viewportWidth, viewportHeight) }
+            ?: device.createRenderTarget(viewportWidth, viewportHeight, withDepth = false, linearFilter = true)
+        if (needsGrab) {
+            grabTarget = grabTarget?.let { device.resizeRenderTarget(it, viewportWidth, viewportHeight) }
+                ?: device.createRenderTarget(viewportWidth, viewportHeight, withDepth = false, linearFilter = true)
+        }
+        if (needsHom) {
+            homHistoryTarget = homHistoryTarget?.let { device.resizeRenderTarget(it, viewportWidth, viewportHeight) }
+                ?: device.createRenderTarget(viewportWidth, viewportHeight, withDepth = false, linearFilter = true)
+        }
+        if (needsBloom) {
+            val k = 198f / max(1, viewportHeight)
+            val bw = max(1, (k * viewportWidth).toInt())
+            val bh = max(1, (k * viewportHeight).toInt())
+            bloomTargetA = bloomTargetA?.let { device.resizeRenderTarget(it, bw, bh) }
+                ?: device.createRenderTarget(bw, bh, withDepth = false, linearFilter = true)
+            bloomTargetB = bloomTargetB?.let { device.resizeRenderTarget(it, bw, bh) }
+                ?: device.createRenderTarget(bw, bh, withDepth = false, linearFilter = true)
+        }
+        return pingTarget != null && pongTarget != null && (!needsGrab || grabTarget != null)
+    }
+
+    private fun drawBackgroundLayers(snapshot: FrameSnapshot) {
+        val screen = snapshot.screen
+        val cam = snapshot.camera
+        val worldH = cam.baseFrustumSize * (cam.zoom / 100.0) * cam.pulse
+        val aspect = viewportWidth.toDouble() / max(1, viewportHeight).toDouble()
+        val worldW = worldH * aspect
+        val cover = hypot(worldW, worldH) * 1.15
+
+        val tileTex = assets.defaultBgTileTexture
+        if (screen.defaultBackground && screen.defaultTile && tileTex != null) {
+            val cell = 0.48
+            val cells = max(2, ceil(cover / cell).toInt() + 2)
+            val span = cells * cell
+            val snappedX = floor(cam.x / cell) * cell
+            val snappedY = floor(cam.y / cell) * cell
+            val tc = screen.defaultTileColor
+            drawTexturedQuad(
+                pipeline = decoPremulPipeline,
+                texture = tileTex,
+                x = snappedX,
+                y = snappedY,
+                angleDeg = 0.0,
+                width = span,
+                height = span,
+                tileRepeatX = cells.toFloat(),
+                tileRepeatY = cells.toFloat(),
+                r = ((tc shr 16) and 0xFF) / 255f,
+                g = ((tc shr 8) and 0xFF) / 255f,
+                b = (tc and 0xFF) / 255f,
+                a = ((tc ushr 24) and 0xFF) / 255f,
+                blendMode = 0f
+            )
+        }
+
+        val bg = screen.background
+        val bgTex = if (bg.imageIndex >= 0) assets.decorationTextures.getOrNull(bg.imageIndex) else null
+        if (bgTex != null) {
+            val pxPerUnit = 1000.0 / max(0.001, cam.baseFrustumSize)
+            val unscaledW = max(0.01, bgTex.logicalWidth / pxPerUnit)
+            val unscaledH = max(0.01, bgTex.logicalHeight / pxPerUnit)
+            val bgScale = max(0.01, bg.scale.toDouble())
+            val cellW = (if (!bg.tiled && bg.fitScreen) worldW else unscaledW) * bgScale
+            val cellH = (if (!bg.tiled && bg.fitScreen) worldH else unscaledH) * bgScale
+            val parCenterX = cam.x * bg.parallaxX.toDouble()
+            val parCenterY = cam.y * bg.parallaxY.toDouble()
+            val rotDeg = if (bg.lockRotation) cam.rotationDeg else 0.0
+
+            val drawW: Double
+            val drawH: Double
+            val repX: Float
+            val repY: Float
+            val drawX: Double
+            val drawY: Double
+            if (bg.loop) {
+                val nx = max(2, ceil(cover / cellW).toInt() + 2)
+                val ny = max(2, ceil(cover / cellH).toInt() + 2)
+                drawW = nx * cellW
+                drawH = ny * cellH
+                repX = nx.toFloat()
+                repY = ny.toFloat()
+                val rad = -rotDeg * PI / 180.0
+                val dx = cam.x - parCenterX
+                val dy = cam.y - parCenterY
+                val lx = dx * cos(rad) - dy * sin(rad)
+                val ly = dx * sin(rad) + dy * cos(rad)
+                val snapLx = floor(lx / cellW) * cellW
+                val snapLy = floor(ly / cellH) * cellH
+                val revRad = rotDeg * PI / 180.0
+                drawX = parCenterX + (snapLx * cos(revRad) - snapLy * sin(revRad))
+                drawY = parCenterY + (snapLx * sin(revRad) + snapLy * cos(revRad))
+            } else if (bg.tiled) {
+                var nx = ceil(worldW / unscaledW).toInt().coerceAtLeast(1)
+                var ny = ceil(worldH / unscaledH).toInt().coerceAtLeast(1)
+                if (nx % 2 != 0) nx++
+                if (ny % 2 != 0) ny++
+                drawW = nx * cellW
+                drawH = ny * cellH
+                repX = nx.toFloat()
+                repY = ny.toFloat()
+                drawX = parCenterX
+                drawY = parCenterY
+            } else {
+                drawW = cellW
+                drawH = cellH
+                repX = 1f
+                repY = 1f
+                drawX = parCenterX
+                drawY = parCenterY
+            }
+
+            val ic = bg.imageColor
+            drawTexturedQuad(
+                pipeline = decoPremulPipeline,
+                texture = bgTex,
+                x = drawX,
+                y = drawY,
+                angleDeg = rotDeg,
+                width = drawW,
+                height = drawH,
+                tileRepeatX = repX,
+                tileRepeatY = repY,
+                r = ((ic shr 16) and 0xFF) / 255f,
+                g = ((ic shr 8) and 0xFF) / 255f,
+                b = (ic and 0xFF) / 255f,
+                a = ((ic ushr 24) and 0xFF) / 255f,
+                blendMode = 0f
+            )
+        }
+
+        val fb = screen.flashBack
+        val fba = ((fb ushr 24) and 0xFF) / 255f
+        if (fba > 0.001f) {
+            drawFlashArgb(fb)
+        } else {
+            val f = snapshot.flash
+            if (f != null && f.background && f.alpha > 0.001f) {
+                drawFlash(f)
+            }
+        }
+    }
+
+    private fun drawForegroundFlash(snapshot: FrameSnapshot) {
+        val ff = snapshot.screen.flashFront
+        val ffa = ((ff ushr 24) and 0xFF) / 255f
+        if (ffa > 0.001f) {
+            drawFlashArgb(ff)
+        } else {
+            val f = snapshot.flash
+            if (f != null && !f.background && f.alpha > 0.001f) {
+                drawFlash(f)
+            }
+        }
+    }
+
+    private fun drawFlashArgb(argb: Int) {
+        val a = ((argb ushr 24) and 0xFF) / 255f
+        if (a <= 0.001f) return
+        val r = ((argb shr 16) and 0xFF) / 255f
+        val g = ((argb shr 8) and 0xFF) / 255f
+        val b = (argb and 0xFF) / 255f
+        device.setCamera(identity)
+        device.bindPipeline(flashPipeline)
+        device.bindVertexBuffer(flashMesh.vertexBuffer)
+        device.bindIndexBuffer(flashMesh.indexBuffer)
+        device.setUniform4f("uColor", r, g, b, a)
+        device.drawIndexed(flashMesh.indexCount, 1)
+        device.setCamera(viewProj)
+    }
+
+    private fun decorationTextureOf(item: DecorationRenderItem): GfxTexture? = when (item.kind) {
+        DecorationKind.Image -> if (item.imageIndex >= 0) assets.decorationTextures.getOrNull(item.imageIndex) else null
+        DecorationKind.Text -> if (item.textIndex >= 0) assets.decorationTextTextures.getOrNull(item.textIndex) else null
+        else -> null
+    }
+
+    private fun drawTexturedQuad(
+        pipeline: GfxPipeline,
+        texture: GfxTexture,
+        x: Double,
+        y: Double,
+        angleDeg: Double,
+        width: Double,
+        height: Double,
+        tileRepeatX: Float,
+        tileRepeatY: Float,
+        r: Float,
+        g: Float,
+        b: Float,
+        a: Float,
+        blendMode: Float
+    ) {
+        Mat4.trs(
+            x.toFloat(),
+            y.toFloat(),
+            (angleDeg * PI / 180.0).toFloat(),
+            width.toFloat(),
+            height.toFloat(),
+            0f,
+            decoMat
+        )
+        device.bindPipeline(pipeline)
+        device.bindVertexBuffer(planetMesh.vertexBuffer)
+        device.bindIndexBuffer(planetMesh.indexBuffer)
+        device.setUniformMat4("uViewProj", viewProj)
+        device.setUniformMat4("uModel", decoMat)
+        device.setUniformTexture("uMap", texture, 0)
+        device.setUniform4f("uColor", r, g, b, a)
+        device.setUniform2f("uTileRepeat", tileRepeatX, tileRepeatY)
+        device.setUniform1f("uBlendMode", blendMode)
+        device.setUniform2f("uViewportSize", viewportWidth.toFloat(), viewportHeight.toFloat())
+        device.setUniform1f("uMaskMode", 0f)
+        device.setUniform1f("uMaskCount", 0f)
+        device.drawIndexed(planetMesh.indexCount, 1)
+    }
+
+    private fun decorationWorldSize(item: DecorationRenderItem, tex: GfxTexture, pxPerUnit: Double): Pair<Double, Double> {
+        var tw = tex.logicalWidth.toDouble()
+        var th = tex.logicalHeight.toDouble()
+        if (item.kind == DecorationKind.Image && item.origImageIndex >= 0 && item.origWidth > 0f && item.origHeight > 0f) {
+            val origTex = assets.decorationTextures.getOrNull(item.origImageIndex)
+            if (origTex != null && origTex.logicalWidth > 0 && origTex.logicalHeight > 0) {
+                tw *= item.origWidth / origTex.logicalWidth.toDouble()
+                th *= item.origHeight / origTex.logicalHeight.toDouble()
+            }
+        }
+        return (item.scaleX * (tw / pxPerUnit)) to (item.scaleY * (th / pxPerUnit))
+    }
+
+    private fun drawDecorations(
+        snapshot: FrameSnapshot,
+        items: List<DecorationRenderItem>,
+        masks: List<DecorationRenderItem>,
+        currentTarget: GfxRenderTarget?,
+        syncFilter: Boolean? = null
+    ) {
+        if (items.isEmpty()) return
+        val pxPerUnit = 1000.0 / max(0.001, snapshot.camera.baseFrustumSize)
+        val fullVp = GfxViewport(0, 0, viewportWidth, viewportHeight)
+        var grabFresh = false
+        var pendingFloorBatch: TileBatch? = null
+
+        fun flushPendingFloorBatch() {
+            val batch = pendingFloorBatch ?: return
+            pendingFloorBatch = null
+            if (batch.count > 0) flushFloorBatch(batch)
+        }
+
+        for (item in items) {
+            if (syncFilter != null && item.syncFloorDepth != syncFilter) continue
+            if (item.kind == DecorationKind.Floor) {
+                grabFresh = false
+                val fl = item.floorRender ?: continue
+                val glowTex = assets.floorGlowTexture
+                val glowA = if (fl.glowEnabled && glowTex != null) {
+                    (((fl.glowColor ushr 24) and 0xFF) / 255f * 0.8f * item.rawOpacity).coerceIn(0f, 1f)
+                } else 0f
+                val hasTile = item.a > 0.001f
+                val hasGlow = glowA > 0.002f
+                if (!hasTile && !hasGlow) continue
+                if (hasTile) {
+                    val qAngle = (fl.angle * 2.0).roundToInt()
+                    val key = "${qAngle}_${fl.midspin}_${fl.style}"
+                    if (pendingFloorBatch != null && pendingFloorBatch!!.key != key) {
+                        flushPendingFloorBatch()
+                    }
+                    val batch = pendingFloorBatch ?: objectTileBatches.getOrPut(key) {
+                        val mesh = TileMeshGenerator.generateTileMesh(-180.0, qAngle * 0.5, fl.midspin, fl.style)
+                        TileBatch(key, fl.style.ifBlank { "Standard" }, mesh, device)
+                    }.also {
+                        it.clear()
+                        pendingFloorBatch = it
+                    }
+                    appendFloorDecoration(batch, item, fl)
+                }
+                if (hasGlow && glowTex != null) {
+                    flushPendingFloorBatch()
+                    val gc = fl.glowColor
+                    drawTexturedQuad(
+                        pipeline = decoPremulPipeline,
+                        texture = glowTex,
+                        x = item.x,
+                        y = item.y,
+                        angleDeg = item.angleDeg,
+                        width = 1.092 * item.scaleX,
+                        height = 1.092 * item.scaleY,
+                        tileRepeatX = 1f,
+                        tileRepeatY = 1f,
+                        r = ((gc ushr 16) and 0xFF) / 255f,
+                        g = ((gc ushr 8) and 0xFF) / 255f,
+                        b = (gc and 0xFF) / 255f,
+                        a = glowA,
+                        blendMode = 0f
+                    )
+                }
+                continue
+            }
+            flushPendingFloorBatch()
+            if (item.kind == DecorationKind.Planet) {
+                grabFresh = false
+                drawPlanetDecoration(item, snapshot.timeInLevel)
+                continue
+            }
+            val tex = decorationTextureOf(item) ?: continue
+            val (w, h) = decorationWorldSize(item, tex, pxPerUnit)
+            if (abs(w) < 1e-6 || abs(h) < 1e-6) continue
+
+            val bmCode: Float
+            val pipeline: GfxPipeline
+            val needsReadback: Boolean
+            when (item.blend) {
+                DecorationBlend.Screen -> {
+                    bmCode = 1f; pipeline = decoScreenPipeline; needsReadback = false; grabFresh = false
+                }
+                DecorationBlend.LinearDodge -> {
+                    bmCode = 2f; pipeline = decoPremulPipeline; needsReadback = false; grabFresh = false
+                }
+                DecorationBlend.Overlay -> {
+                    bmCode = 3f; pipeline = decoOpaquePipeline; needsReadback = true
+                }
+                DecorationBlend.SoftLight -> {
+                    bmCode = 4f; pipeline = decoOpaquePipeline; needsReadback = true
+                }
+                DecorationBlend.Difference -> {
+                    bmCode = 5f; pipeline = decoOpaquePipeline; needsReadback = true
+                }
+                DecorationBlend.Multiply -> {
+                    bmCode = 6f; pipeline = decoMultiplyPipeline; needsReadback = false; grabFresh = false
+                }
+                DecorationBlend.None -> {
+                    bmCode = 0f; pipeline = decoPremulPipeline; needsReadback = false; grabFresh = false
+                }
+            }
+
+            if (needsReadback && currentTarget != null && grabTarget != null) {
+                if (!grabFresh) {
+                    device.copyRenderTarget(currentTarget, grabTarget)
+                    device.bindRenderTarget(currentTarget, fullVp, null)
+                    device.setCamera(viewProj)
+                }
+                grabFresh = false
+            }
+
+            val maskMode = when (item.masking) {
+                DecorationMasking.VisibleInsideMask -> 1f
+                DecorationMasking.VisibleOutsideMask -> 2f
+                else -> 0f
+            }
+            matchedMasksScratch.clear()
+            if (maskMode > 0.5f && masks.isNotEmpty()) {
+                for (m in masks) {
+                    if (m.maskRange && (item.depth < m.maskFront || item.depth > m.maskBack)) continue
+                    val mtex = decorationTextureOf(m) ?: continue
+                    val (mw, mh) = decorationWorldSize(m, mtex, pxPerUnit)
+                    if (abs(mw) < 1e-6 || abs(mh) < 1e-6) continue
+                    val idx = matchedMasksScratch.size
+                    invert2dTrs(m.x, m.y, m.angleDeg, mw, mh, maskInvScratch[idx])
+                    matchedMasksScratch.add(MaskMatch(mtex, m.tileRepeatX, m.tileRepeatY))
+                    if (matchedMasksScratch.size == 4) break
+                }
+            }
+
+            Mat4.trs(
+                item.x.toFloat(),
+                item.y.toFloat(),
+                (item.angleDeg * PI / 180.0).toFloat(),
+                w.toFloat(),
+                h.toFloat(),
+                0f,
+                decoMat
+            )
+
+            device.bindPipeline(pipeline)
+            device.bindVertexBuffer(planetMesh.vertexBuffer)
+            device.bindIndexBuffer(planetMesh.indexBuffer)
+            device.setUniformMat4("uViewProj", viewProj)
+            device.setUniformMat4("uModel", decoMat)
+            device.setUniformTexture("uMap", tex, 0)
+            if (needsReadback && grabTarget != null) {
+                device.setUniformTexture("uBgTex", grabTarget!!.colorTexture, 1)
+            }
+            device.setUniform4f("uColor", item.r, item.g, item.b, item.a)
+            device.setUniform2f("uTileRepeat", item.tileRepeatX, item.tileRepeatY)
+            device.setUniform1f("uBlendMode", bmCode)
+            device.setUniform2f("uViewportSize", viewportWidth.toFloat(), viewportHeight.toFloat())
+            device.setUniform1f("uMaskMode", if (matchedMasksScratch.isEmpty()) 0f else maskMode)
+            device.setUniform1f("uMaskCount", matchedMasksScratch.size.toFloat())
+            for (k in matchedMasksScratch.indices) {
+                val mm = matchedMasksScratch[k]
+                device.setUniformTexture("uMaskTex$k", mm.texture, 2 + k)
+                device.setUniformMat4("uMaskInv$k", maskInvScratch[k])
+                device.setUniform2f("uMaskTile$k", mm.tileX, mm.tileY)
+            }
+            device.drawIndexed(planetMesh.indexCount, 1)
+        }
+        flushPendingFloorBatch()
+    }
+
+    private fun appendFloorDecoration(batch: TileBatch, item: DecorationRenderItem, fl: com.adoktl.play.FloorObjectRender) {
+        val texSeed = if (fl.style == "Standard") {
+            val h = kotlin.math.sin((item.id + 1) * 12.9898) * 43758.5453
+            1f + (h - floor(h)).toFloat() * 10f
+        } else 0f
+        batch.append(
+            TileRenderInfo(
+                index = item.id,
+                x = item.x,
+                y = item.y,
+                rotationRad = item.angleDeg * PI / 180.0,
+                scaleX = item.scaleX,
+                scaleY = item.scaleY,
+                opacity = item.a.toDouble(),
+                color = fl.color,
+                bgColor = fl.bgColor,
+                prevAngle = -180.0,
+                angle = fl.angle,
+                midspin = fl.midspin,
+                trackStyle = fl.style,
+                layerZ = 0f,
+                texSeed = texSeed,
+                iconType = fl.iconType,
+                iconAngle = fl.iconAngle,
+                iconScale = fl.iconScale
+            )
+        )
+    }
+
+    private fun flushFloorBatch(batch: TileBatch) {
+        if (batch.count <= 0) return
+        device.setCamera(viewProj)
+        device.bindPipeline(objectTilePipeline)
+        assets.tileTexture?.let {
+            device.setUniformTexture("uTileTexture", it, 0)
+            device.setUniform1f("uTexScale", 0.3f)
+            device.setUniform1f("uTextureEnabled", 1f)
+        } ?: device.setUniform1f("uTextureEnabled", 0f)
+        assets.iconAtlas?.let {
+            device.setUniformTexture("uIconAtlas", it, 1)
+            device.setUniform1f("uIconAtlasCols", assets.iconAtlasCols.toFloat())
+            device.setUniform1f("uIconSize", assets.iconSize)
+        } ?: device.setUniform1f("uIconSize", 0f)
+        val edgeDef = TRACK_STYLE_EDGE[batch.trackStyle]
+        val edgeTex = edgeDef?.let { assets.trackEdgeTextures[it.strip] }
+        if (edgeDef != null && edgeTex != null) {
+            device.setUniformTexture("uTrackEdge", edgeTex, 2)
+            device.setUniform1f("uEdgeGradient", 1f)
+            device.setUniform1f("uEdgeTune", edgeDef.tune)
+            device.setUniform1f("uEdgeBaseBorder", if (edgeDef.baseBorder) 1f else 0f)
+        } else {
+            device.setUniform1f("uEdgeGradient", 0f)
+            device.setUniform1f("uEdgeTune", 1f)
+            device.setUniform1f("uEdgeBaseBorder", 0f)
+        }
+        batch.upload(device)
+        device.bindVertexBuffer(batch.vertexBuffer)
+        device.bindIndexBuffer(batch.indexBuffer)
+        device.bindInstanceBuffer(batch.instanceBuffer!!)
+        device.drawIndexed(batch.indexCount, batch.count)
+    }
+
+    private fun drawPlanetDecoration(item: DecorationRenderItem, timeInLevel: Double) {
+        val usePresetTint = item.planetLook == DecorationPlanetLook.Overseer || item.planetLook == DecorationPlanetLook.Custom
+        val texture = when (item.planetLook) {
+            DecorationPlanetLook.DefaultRed -> assets.planetTextures[0]
+            DecorationPlanetLook.DefaultBlue -> assets.planetTextures[1]
+            DecorationPlanetLook.Gold -> assets.planetTextures[3]
+            DecorationPlanetLook.Overseer, DecorationPlanetLook.Custom -> assets.planetTextures[-1]
+        }
+        val frame = ((kotlin.math.floor(timeInLevel * 12.0).toInt() % 11) + 11) % 11
+        val sx = (0.44 * item.scaleX).toFloat()
+        val sy = (0.44 * item.scaleY).toFloat()
+        Mat4.trs(item.x.toFloat(), item.y.toFloat(), (item.angleDeg * PI / 180.0).toFloat(), sx, sy, 0f, tmpMat)
+        tmpMat.copyInto(planetInstances, 0)
+        if (texture != null && !usePresetTint) {
+            planetInstances[16] = 1f
+            planetInstances[17] = 1f
+            planetInstances[18] = 1f
+            planetInstances[19] = item.a
+        } else {
+            planetInstances[16] = item.r
+            planetInstances[17] = item.g
+            planetInstances[18] = item.b
+            planetInstances[19] = item.a
+        }
+        device.setCamera(viewProj)
+        device.updateBuffer(planetInstanceBuffer!!, planetInstances, 20)
+        device.bindPipeline(spritePipeline)
+        device.bindVertexBuffer(planetMesh.vertexBuffer)
+        device.bindIndexBuffer(planetMesh.indexBuffer)
+        device.bindInstanceBuffer(planetInstanceBuffer!!)
+        if (texture != null) {
+            device.setUniformTexture("uPlanetTexture", texture, 0)
+            device.setUniform1f("uUseTexture", 1f)
+            device.setUniform1f("uFrame", frame.toFloat())
+            device.setUniform4f("uTint", 1f, 1f, 1f, 1f)
+        } else {
+            device.setUniform1f("uUseTexture", 0f)
+        }
+        device.drawIndexed(planetMesh.indexCount, 1)
+    }
+
+    private fun invert2dTrs(
+        x: Double,
+        y: Double,
+        angleDeg: Double,
+        sx: Double,
+        sy: Double,
+        out: FloatArray
+    ) {
+        val rad = angleDeg * PI / 180.0
+        val c = cos(rad)
+        val s = sin(rad)
+        val isx = if (abs(sx) > 1e-8) 1.0 / sx else 0.0
+        val isy = if (abs(sy) > 1e-8) 1.0 / sy else 0.0
+        // Inv(T * R * S) = S^-1 * R^T * T^-1
+        val m00 = isx * c
+        val m01 = isx * s
+        val m10 = -isy * s
+        val m11 = isy * c
+        val tx = -(m00 * x + m01 * y)
+        val ty = -(m10 * x + m11 * y)
+        out[0] = m00.toFloat(); out[4] = m01.toFloat(); out[8] = 0f; out[12] = tx.toFloat()
+        out[1] = m10.toFloat(); out[5] = m11.toFloat(); out[9] = 0f; out[13] = ty.toFloat()
+        out[2] = 0f; out[6] = 0f; out[10] = 1f; out[14] = 0f
+        out[3] = 0f; out[7] = 0f; out[11] = 0f; out[15] = 1f
+    }
+
+    private fun blitScreenEffectCopy(sourceTex: GfxTexture) {
+        device.bindPipeline(screenEffectPipeline)
+        device.bindVertexBuffer(fullscreenMesh.vertexBuffer)
+        device.bindIndexBuffer(fullscreenMesh.indexBuffer)
+        device.setUniformTexture("uSourceTex", sourceTex, 0)
+        device.setUniform1f("uPass", 6f)
+        device.drawIndexed(fullscreenMesh.indexCount, 1)
+    }
+
+    private fun applyScreenTile(
+        screen: ScreenEffectState,
+        current: GfxRenderTarget,
+        scratch: GfxRenderTarget
+    ): Pair<GfxRenderTarget, GfxRenderTarget> {
+        if (abs(screen.tileX - 1f) <= 1e-4f && abs(screen.tileY - 1f) <= 1e-4f) {
+            return current to scratch
+        }
+        val vp = GfxViewport(0, 0, scratch.width, scratch.height)
+        device.bindRenderTarget(scratch, vp, null)
+        device.bindPipeline(screenEffectPipeline)
+        device.bindVertexBuffer(fullscreenMesh.vertexBuffer)
+        device.bindIndexBuffer(fullscreenMesh.indexBuffer)
+        device.setUniformTexture("uSourceTex", current.colorTexture, 0)
+        device.setUniform2f("uTile", screen.tileX, screen.tileY)
+        device.setUniform1f("uPass", 0f)
+        device.drawIndexed(fullscreenMesh.indexCount, 1)
+        return scratch to current
+    }
+
+    private fun applyScreenScroll(
+        screen: ScreenEffectState,
+        current: GfxRenderTarget,
+        scratch: GfxRenderTarget
+    ): Pair<GfxRenderTarget, GfxRenderTarget> {
+        if (!screen.scroll || (abs(screen.scrollX) <= 1e-5f && abs(screen.scrollY) <= 1e-5f)) {
+            return current to scratch
+        }
+        val vp = GfxViewport(0, 0, scratch.width, scratch.height)
+        device.bindRenderTarget(scratch, vp, null)
+        device.bindPipeline(screenEffectPipeline)
+        device.bindVertexBuffer(fullscreenMesh.vertexBuffer)
+        device.bindIndexBuffer(fullscreenMesh.indexBuffer)
+        device.setUniformTexture("uSourceTex", current.colorTexture, 0)
+        device.setUniform2f("uScroll", screen.scrollX, screen.scrollY)
+        device.setUniform1f("uPass", 1f)
+        device.drawIndexed(fullscreenMesh.indexCount, 1)
+        return scratch to current
+    }
+
+    private fun applyBloom(
+        screen: ScreenEffectState,
+        current: GfxRenderTarget,
+        scratch: GfxRenderTarget
+    ): Pair<GfxRenderTarget, GfxRenderTarget> {
+        val ba = bloomTargetA
+        val bb = bloomTargetB
+        if (!screen.bloom || screen.bloomIntensity <= 1e-4f || ba == null || bb == null) {
+            return current to scratch
+        }
+        val bVp = GfxViewport(0, 0, ba.width, ba.height)
+        val fVp = GfxViewport(0, 0, scratch.width, scratch.height)
+        val texelW = 1f / max(1, ba.width)
+        val texelH = 1f / max(1, ba.height)
+
+        device.bindPipeline(screenEffectPipeline)
+        device.bindVertexBuffer(fullscreenMesh.vertexBuffer)
+        device.bindIndexBuffer(fullscreenMesh.indexBuffer)
+
+        // Pass 2: Luminance threshold -> bloomTargetA (198p-scaled, matching ADOUAC VideoBloom)
+        device.bindRenderTarget(ba, bVp, null)
+        device.setUniformTexture("uSourceTex", current.colorTexture, 0)
+        device.setUniform1f("uParam2", screen.bloomThreshold.coerceIn(0f, 1f))
+        device.setUniform1f("uPass", 2f)
+        device.drawIndexed(fullscreenMesh.indexCount, 1)
+
+        // Pass 3/4: ADOUAC VideoBloom iterative sqrt(2)-scaled blur across 198p targets
+        val k = 198.0 / max(1, viewportHeight)
+        val radius = 50.0 * k
+        var srcTarget: GfxRenderTarget = ba
+        var dstTarget: GfxRenderTarget = bb
+        if (radius > 0.0) {
+            val scale = when {
+                radius < 10.0 -> 0.1 * radius * 1.468417
+                radius < 36.3287 -> 0.127368 * radius + 0.194737
+                else -> 0.8 * kotlin.math.sqrt(radius)
+            }.coerceAtLeast(0.0)
+            val iterations = scale.toInt().coerceIn(0, 12)
+            val fraction = (scale - scale.toInt()).toFloat().coerceIn(0f, 1f)
+            var step = 1f
+            var sign = if (iterations != 0) 1f else -1f
+            device.setUniform2f("uSourceTexel", texelW, texelH)
+            for (i in 0 until iterations) {
+                sign = if (i % 2 != 0) -1f else 1f
+                device.bindRenderTarget(dstTarget, bVp, null)
+                device.setUniformTexture("uSourceTex", srcTarget.colorTexture, 0)
+                device.setUniform4f("uParam0", sign * step * (4f / 3f), step / 3f, sign * step / 3f, -step * (4f / 3f))
+                device.setUniform1f("uPass", 3f)
+                device.drawIndexed(fullscreenMesh.indexCount, 1)
+                val tmp = srcTarget; srcTarget = dstTarget; dstTarget = tmp
+                step *= 1.4142135f
+            }
+            device.bindRenderTarget(dstTarget, bVp, null)
+            device.setUniformTexture("uSourceTex", srcTarget.colorTexture, 0)
+            device.setUniform4f("uParam0", -sign * step * (4f / 3f), step / 3f, -sign * step / 3f, -step * (4f / 3f))
+            device.setUniform1f("uParam2", fraction)
+            device.setUniform1f("uPass", 4f)
+            device.drawIndexed(fullscreenMesh.indexCount, 1)
+            srcTarget = dstTarget
+        }
+
+        // Pass 5: Additive bloom composite onto scratch (ADOUAC scales intensity by 0.5f)
+        val bc = screen.bloomColor
+        val br = ((bc shr 16) and 0xFF) / 255f
+        val bg = ((bc shr 8) and 0xFF) / 255f
+        val bbl = (bc and 0xFF) / 255f
+        device.bindRenderTarget(scratch, fVp, null)
+        device.setUniformTexture("uSourceTex", current.colorTexture, 0)
+        device.setUniformTexture("uBloomTex", srcTarget.colorTexture, 1)
+        device.setUniform4f("uParam0", 0.5f * screen.bloomIntensity, 0f, 0f, 0f)
+        device.setUniform4f("uParam1", br, bg, bbl, 1f)
+        device.setUniform1f("uPass", 5f)
+        device.drawIndexed(fullscreenMesh.indexCount, 1)
+        return scratch to current
+    }
+
+    private fun runFilterSlot(
+        slot: FilterRenderSlot,
+        current: GfxRenderTarget,
+        scratch: GfxRenderTarget
+    ): Pair<GfxRenderTarget, GfxRenderTarget> {
+        val pipeline = getFilterPipeline(slot.name) ?: return current to scratch
+        if (slot.name.equals("GaussianBlur", ignoreCase = true) ||
+            slot.name.equals("Blur_GaussianBlur", ignoreCase = true)
+        ) {
+            val mid = pongTarget ?: scratch
+            val vp = GfxViewport(0, 0, mid.width, mid.height)
+            device.bindRenderTarget(mid, vp, null)
+            bindAndDrawFilter(pipeline, slot, current.colorTexture, mid.width, mid.height, 1f, 0f)
+            device.bindRenderTarget(scratch, vp, null)
+            bindAndDrawFilter(pipeline, slot, mid.colorTexture, scratch.width, scratch.height, 0f, 1f)
+            return scratch to current
+        }
+        val vp = GfxViewport(0, 0, scratch.width, scratch.height)
+        device.bindRenderTarget(scratch, vp, null)
+        bindAndDrawFilter(pipeline, slot, current.colorTexture, scratch.width, scratch.height, 1f, 1f)
+        return scratch to current
+    }
+
+    private fun bindAndDrawFilter(
+        pipeline: GfxPipeline,
+        slot: FilterRenderSlot,
+        sourceTex: GfxTexture,
+        width: Int,
+        height: Int,
+        dirX: Float,
+        dirY: Float
+    ) {
+        fun f(key: String, default: Float): Float = slot.fields[key]?.getOrNull(0) ?: default
+
+        var p0x = slot.intensity
+        var p0y = 0f
+        var p0z = 0f
+        var p0w = 0f
+        var p1x = dirX
+        var p1y = dirY
+        var p1z = 0f
+        var p1w = 0f
+        val stripped = slot.name
+            .removePrefix("CameraFilterPackLegacy_")
+            .removePrefix("CameraFilterPack_")
+
+        when (stripped.lowercase()) {
+            "grayscale", "color_grayscale" -> p0x = f("Intensity", slot.intensity)
+            "sepia", "color_sepia" -> p0x = f("Intensity", slot.intensity)
+            "invert", "color_invert" -> p0x = f("_Fade", slot.intensity)
+            "contrast", "color_contrast" -> p0x = f("Contrast", 1f + slot.intensity)
+            "color_brightcontrastsaturation", "colors_brightness" -> {
+                p0x = f("Brightness", f("_Brightness", 1f))
+                p0y = f("Saturation", 1f)
+                p0z = f("Contrast", 1f)
+            }
+            "color_rgb", "color_adjust_colorrgb" -> {
+                p0x = f("ColorR", 0f)
+                p0y = f("ColorG", 0f)
+                p0z = f("ColorB", 0f)
+            }
+            "posterize", "tv_posterize" -> p0x = f("Posterize", 64f)
+            "aberration", "color_chromatic_aberration" -> p0x = f("Offset", 0.02f)
+            "pixelate", "pixel_pixelisation" -> {
+                p0x = f("_Pixelisation", 4f)
+                p0y = f("_SizeX", 1f)
+                p0z = f("_SizeY", 1f)
+            }
+            "handheld", "fx_8bits_gb", "fx_8bits" -> p0x = f("Brightness", 0.2f)
+            "led", "tv_led" -> p0x = f("Size", 5f)
+            "vhs", "real_vhs", "tv_vhs" -> p0x = f("TRACKING", 0.212f)
+            "static", "noise_tv" -> p0x = f("Fade", 1f)
+            "grain", "film_grain" -> p0x = f("Value", 32f)
+            "compression", "tv_compressionfx" -> p0x = f("Parasite", 3f)
+            "blur", "blur_blurry" -> p0x = f("Amount", 2f)
+            "blurfocus", "blur_focus" -> {
+                p0x = f("_Size", 5f)
+                p0y = f("CenterX", 0f)
+                p0z = f("CenterY", 0f)
+            }
+            "gaussianblur", "blur_gaussianblur" -> p0x = f("Size", 1f)
+            "blur_radial", "blur_radial_fast" -> p0x = f("Intensity", 0.025f)
+            "sharpen", "sharpen_sharpen" -> {
+                p0x = f("Value2", 1f)
+                p0y = f("Value", 4f)
+            }
+            "fisheye", "distortion_fisheye" -> p0x = f("Distortion", 0.35f)
+            "waves", "distortion_wave_horizontal" -> p0x = f("WaveIntensity", 32f)
+            "rain", "atmosphere_rain", "atmosphere_rain_pro" -> p0x = f("Intensity", 0.5f)
+            "blizzard" -> p0x = f("_Speed", 1f)
+            "pixelsnow", "atmosphere_snow_8bits" -> p0x = f("Threshold", 1f)
+            "hexagonblack", "fx_hexagon_black" -> p0x = f("Value", 1f)
+            "neon", "edge_neon" -> p0x = f("EdgeWeight", 7.5f)
+            "drawing", "drawing_paper" -> p0x = f("Fade_With_Original", 1f)
+            "oilpaint", "pixelisation_oilpaint" -> p0x = f("Value", 1f)
+            "waterdrop", "aaa_waterdrop" -> p0x = f("Distortion", 8f)
+            "lightwater", "light_water2" -> p0x = f("Intensity", 2.4f)
+            "motionblur", "cameramotionblur" -> p0x = f("Intensity", slot.intensity)
+            else -> {
+                val first = slot.fields.values.firstOrNull()
+                if (first != null) {
+                    p0x = first[0]; p0y = first[1]; p0z = first[2]; p0w = first[3]
+                }
+            }
+        }
+
+        device.bindPipeline(pipeline)
+        device.bindVertexBuffer(fullscreenMesh.vertexBuffer)
+        device.bindIndexBuffer(fullscreenMesh.indexBuffer)
+        device.setUniformTexture("uSourceTex", sourceTex, 0)
+        device.setUniform2f("uScreenResolution", width.toFloat(), height.toFloat())
+        device.setUniform1f("uTimeX", slot.timeX)
+        device.setUniform1f("uIntensity", slot.intensity)
+        device.setUniform4f("uParam0", p0x, p0y, p0z, p0w)
+        device.setUniform4f("uParam1", p1x, p1y, p1z, p1w)
+        device.setUniform4f("uColor0", 1f, 1f, 1f, 1f)
+        device.drawIndexed(fullscreenMesh.indexCount, 1)
+    }
+
+    fun warmUpFilters(filterNames: List<String>) {
+        for (name in filterNames) {
+            getFilterPipeline(name)
+        }
+    }
+
+    private fun getFilterPipeline(filterName: String): GfxPipeline? {
+        if (filterPipelines.containsKey(filterName)) return filterPipelines[filterName]
+        val created = device.createFilterPipeline(
+            filterName,
+            GfxPipelineDesc(
+                key = GfxPipelineKey.FILTER,
+                vertexLayout = SPRITE_VERTEX_LAYOUT,
+                instanceLayout = null,
+                blend = GfxBlendMode.OPAQUE,
+                depthTest = false,
+                depthWrite = false
+            )
+        )
+        filterPipelines[filterName] = created
+        return created
     }
 
     fun endFrame() {
@@ -374,6 +1385,231 @@ class SceneRenderer(private val device: GfxDevice) {
         device.drawIndexed(trailIndices.size, 1)
     }
 
+    /**
+     * Backend-neutral MultiPlanet indicator using standard [trailPipeline] triangle
+     * ribbons and [spritePipeline] instanced quads so it works across all [GfxDevice] APIs.
+     */
+    private fun drawMultiPlanetIndicator(snapshot: FrameSnapshot) {
+        val mp = snapshot.multiPlanet ?: return
+        indicatorVertices.clear()
+        indicatorIndices.clear()
+        var spriteCount = 0
+
+        if (mp.planetCount > 2 && snapshot.planets.size > 2) {
+            if (mp.orbitRadius > 0.05) {
+                appendRingStrip(
+                    cx = mp.orbitCenterX,
+                    cy = mp.orbitCenterY,
+                    radius = mp.orbitRadius,
+                    halfWidth = 0.048,
+                    r = 0.72f, g = 0.88f, b = 1.0f, alpha = 0.34f,
+                    segments = 48
+                )
+            }
+            val ordered = snapshot.planets.sortedBy {
+                atan2(it.y - mp.orbitCenterY, it.x - mp.orbitCenterX)
+            }
+            for (k in ordered.indices) {
+                val a = ordered[k]
+                val b = ordered[(k + 1) % ordered.size]
+                appendSegmentStrip(
+                    a.x, a.y, b.x, b.y,
+                    halfWidth = 0.032,
+                    r = 0.78f, g = 0.90f, b = 1.0f, alpha = 0.22f
+                )
+            }
+            val pulse = 0.025 * sin(snapshot.timeInLevel * 7.5)
+            for (idx in snapshot.planets.indices) {
+                val p = snapshot.planets[idx]
+                if (!p.moving && idx == 0) continue
+                val hex = PLANET_COLORS.getOrElse(p.id) { PLANET_COLORS[0] }
+                val pr = (((hex shr 16) and 0xFF) / 255f) * 0.65f + 0.35f
+                val pg = (((hex shr 8) and 0xFF) / 255f) * 0.65f + 0.35f
+                val pb = ((hex and 0xFF) / 255f) * 0.65f + 0.35f
+                appendRingStrip(
+                    cx = p.x,
+                    cy = p.y,
+                    radius = if (p.moving) 0.33 + pulse else 0.29,
+                    halfWidth = if (p.moving) 0.050 else 0.034,
+                    r = pr, g = pg, b = pb,
+                    alpha = if (p.moving) 0.72f else 0.30f,
+                    segments = 28
+                )
+            }
+        }
+
+        for (cue in mp.cues) {
+            val isAdd = cue.targetPlanets > cue.prevPlanets
+            val isTwo = cue.targetPlanets <= 2
+            val cr = when {
+                isAdd -> 0.36f
+                isTwo -> 1.0f
+                else -> 1.0f
+            }
+            val cg = when {
+                isAdd -> 0.78f
+                isTwo -> 0.40f
+                else -> 0.78f
+            }
+            val cb = when {
+                isAdd -> 1.0f
+                isTwo -> 0.36f
+                else -> 0.32f
+            }
+            appendRingStrip(
+                cx = cue.x,
+                cy = cue.y,
+                radius = 0.42,
+                halfWidth = 0.048,
+                r = cr, g = cg, b = cb,
+                alpha = (0.28f + 0.42f * cue.proximity).coerceIn(0f, 0.85f),
+                segments = 36
+            )
+            if (cue.triggerBurst > 0.01f) {
+                val burstR = 0.38 + (1.0 - cue.triggerBurst) * 0.85
+                appendRingStrip(
+                    cx = cue.x,
+                    cy = cue.y,
+                    radius = burstR,
+                    halfWidth = 0.075,
+                    r = cr, g = cg, b = cb,
+                    alpha = (0.72f * cue.triggerBurst).coerceIn(0f, 1f),
+                    segments = 40
+                )
+            }
+
+            // Rotating mini constellation dots showing exact target planet count (2..8)
+            val badgeX = cue.x
+            val badgeY = cue.y + 0.52
+            val orbitR = 0.14
+            val dotScale = 0.095f
+            val rotOffset = snapshot.timeInLevel * 1.4
+            val needed = spriteCount + cue.targetPlanets
+            if (needed * 20 > indicatorSpriteInstances.size) {
+                indicatorSpriteInstances = indicatorSpriteInstances.copyOf(max(needed * 20, indicatorSpriteInstances.size * 2))
+            }
+            for (k in 0 until cue.targetPlanets) {
+                val theta = rotOffset + 2.0 * PI * k / cue.targetPlanets.coerceAtLeast(1)
+                val dx = badgeX + cos(theta) * orbitR
+                val dy = badgeY + sin(theta) * orbitR
+                val color = PLANET_COLORS.getOrElse(k) { PLANET_COLORS[0] }
+                val base = spriteCount * 20
+                Mat4.trs(dx.toFloat(), dy.toFloat(), 0f, dotScale, dotScale, 0.25f, tmpMat)
+                tmpMat.copyInto(indicatorSpriteInstances, base)
+                indicatorSpriteInstances[base + 16] = ((color shr 16) and 0xFF) / 255f
+                indicatorSpriteInstances[base + 17] = ((color shr 8) and 0xFF) / 255f
+                indicatorSpriteInstances[base + 18] = (color and 0xFF) / 255f
+                indicatorSpriteInstances[base + 19] = (0.55f + 0.45f * cue.proximity).coerceIn(0f, 1f)
+                spriteCount++
+            }
+        }
+
+        if (indicatorIndices.size > 0 && indicatorVertices.size > 0) {
+            if (indicatorVertexBuffer == null) {
+                indicatorVertexBuffer = device.createBuffer(
+                    GfxBufferDesc(GfxBufferKind.VERTEX, GfxBufferUsage.DYNAMIC, 32768 * 4)
+                )
+            }
+            if (indicatorIndexBuffer == null) {
+                indicatorIndexBuffer = device.createBuffer(
+                    GfxBufferDesc(GfxBufferKind.INDEX, GfxBufferUsage.DYNAMIC, 16384 * 4)
+                )
+            }
+            device.updateBuffer(indicatorVertexBuffer!!, indicatorVertices.data, indicatorVertices.size)
+            device.updateIndexBuffer(indicatorIndexBuffer!!, indicatorIndices.data, indicatorIndices.size)
+            device.bindPipeline(trailPipeline)
+            device.bindVertexBuffer(indicatorVertexBuffer!!)
+            device.bindIndexBuffer(indicatorIndexBuffer!!)
+            device.drawIndexed(indicatorIndices.size, 1)
+        }
+
+        if (spriteCount > 0) {
+            if (indicatorSpriteBuffer == null) {
+                indicatorSpriteBuffer = device.createBuffer(
+                    GfxBufferDesc(GfxBufferKind.INSTANCE, GfxBufferUsage.DYNAMIC, 64 * 20 * 4)
+                )
+            }
+            device.updateBuffer(indicatorSpriteBuffer!!, indicatorSpriteInstances, spriteCount * 20)
+            device.bindPipeline(spritePipeline)
+            device.bindVertexBuffer(planetMesh.vertexBuffer)
+            device.bindIndexBuffer(planetMesh.indexBuffer)
+            device.bindInstanceBuffer(indicatorSpriteBuffer!!)
+            device.setUniform1f("uUseTexture", 0f)
+            device.setUniform4f("uTint", 1f, 1f, 1f, 1f)
+            device.drawIndexed(planetMesh.indexCount, spriteCount)
+        }
+    }
+
+    private fun appendRingStrip(
+        cx: Double,
+        cy: Double,
+        radius: Double,
+        halfWidth: Double,
+        r: Float,
+        g: Float,
+        b: Float,
+        alpha: Float,
+        segments: Int
+    ) {
+        if (radius <= 0.0 || alpha <= 0.001f || segments < 3) return
+        val innerR = max(0.005, radius - halfWidth)
+        val outerR = radius + halfWidth
+        val base = indicatorVertices.size / TrailBuilder.FLOATS_PER_VERTEX
+        for (i in 0..segments) {
+            val theta = (2.0 * PI * i) / segments
+            val c = cos(theta)
+            val s = sin(theta)
+            appendIndicatorVertex(cx + c * innerR, cy + s * innerR, r, g, b, alpha, 0.5f, 0f)
+            appendIndicatorVertex(cx + c * outerR, cy + s * outerR, r, g, b, alpha, 0.5f, 1f)
+        }
+        for (i in 0 until segments) {
+            val v0 = base + i * 2
+            indicatorIndices.add(v0); indicatorIndices.add(v0 + 1); indicatorIndices.add(v0 + 3)
+            indicatorIndices.add(v0); indicatorIndices.add(v0 + 3); indicatorIndices.add(v0 + 2)
+        }
+    }
+
+    private fun appendSegmentStrip(
+        x0: Double,
+        y0: Double,
+        x1: Double,
+        y1: Double,
+        halfWidth: Double,
+        r: Float,
+        g: Float,
+        b: Float,
+        alpha: Float
+    ) {
+        val dx = x1 - x0
+        val dy = y1 - y0
+        val len = hypot(dx, dy)
+        if (len < 1e-4 || alpha <= 0.001f) return
+        val nx = (-dy / len) * halfWidth
+        val ny = (dx / len) * halfWidth
+        val base = indicatorVertices.size / TrailBuilder.FLOATS_PER_VERTEX
+        appendIndicatorVertex(x0 - nx, y0 - ny, r, g, b, alpha, 0.5f, 0f)
+        appendIndicatorVertex(x0 + nx, y0 + ny, r, g, b, alpha, 0.5f, 1f)
+        appendIndicatorVertex(x1 + nx, y1 + ny, r, g, b, alpha, 0.5f, 1f)
+        appendIndicatorVertex(x1 - nx, y1 - ny, r, g, b, alpha, 0.5f, 0f)
+        indicatorIndices.add(base); indicatorIndices.add(base + 1); indicatorIndices.add(base + 2)
+        indicatorIndices.add(base); indicatorIndices.add(base + 2); indicatorIndices.add(base + 3)
+    }
+
+    private fun appendIndicatorVertex(
+        x: Double,
+        y: Double,
+        r: Float,
+        g: Float,
+        b: Float,
+        a: Float,
+        u: Float,
+        v: Float
+    ) {
+        indicatorVertices.add(x.toFloat()); indicatorVertices.add(y.toFloat()); indicatorVertices.add(0f)
+        indicatorVertices.add(r); indicatorVertices.add(g); indicatorVertices.add(b); indicatorVertices.add(a)
+        indicatorVertices.add(u); indicatorVertices.add(v)
+    }
+
     private fun createBatch(key: String, tile: TileRenderInfo): TileBatch {
         val mesh = TileMeshGenerator.generateTileMesh(
             tile.prevAngle, tile.angle, tile.midspin, tile.trackStyle
@@ -403,6 +1639,25 @@ class SceneRenderer(private val device: GfxDevice) {
             1f, -1f, 0f,
             1f, 1f, 0f,
             -1f, 1f, 0f
+        )
+        val indices = intArrayOf(0, 1, 2, 0, 2, 3)
+        val vb = device.createBuffer(
+            GfxBufferDesc(GfxBufferKind.VERTEX, GfxBufferUsage.STATIC, vertices.size * 4),
+            floatData = vertices
+        )
+        val ib = device.createBuffer(
+            GfxBufferDesc(GfxBufferKind.INDEX, GfxBufferUsage.STATIC, indices.size * 4),
+            intData = indices
+        )
+        return GfxMesh(vb, ib, indices.size)
+    }
+
+    private fun createFullscreenMesh(): GfxMesh {
+        val vertices = floatArrayOf(
+            -1f, -1f, 0f, 0f, 0f,
+            1f, -1f, 0f, 1f, 0f,
+            1f, 1f, 0f, 1f, 1f,
+            -1f, 1f, 0f, 0f, 1f
         )
         val indices = intArrayOf(0, 1, 2, 0, 2, 3)
         val vb = device.createBuffer(
@@ -533,6 +1788,7 @@ class SceneRenderer(private val device: GfxDevice) {
     )
 
     private data class EdgeDef(val strip: String, val tune: Float, val baseBorder: Boolean)
+    private data class MaskMatch(val texture: GfxTexture, val tileX: Float, val tileY: Float)
 
     companion object {
         private val TRACK_STYLE_EDGE = mapOf(

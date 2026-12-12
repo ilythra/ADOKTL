@@ -101,6 +101,17 @@ object FloorIconResolver {
             val dlc = type >= 9
             val angle = when {
                 customAngleDeg != null -> customAngleDeg * PI / 180.0
+                type == 9 || type == 10 -> {
+                    val hasNext = i + 1 < chart.count
+                    val dx = if (hasNext) chart.tileX[i + 1] - chart.tileX[i] else 0.0
+                    val dy = if (hasNext) chart.tileY[i + 1] - chart.tileY[i] else 0.0
+                    when {
+                        kotlin.math.hypot(dx, dy) > 1e-4 -> kotlin.math.atan2(dy, dx)
+                        i < chart.tileStartAngle.size && i < chart.tileTotalAngle.size ->
+                            chart.tileStartAngle[i] + chart.tileTotalAngle[i]
+                        else -> chart.resolvedDirections.getOrElse(i) { 0.0 } * PI / 180.0
+                    }
+                }
                 dlc -> 0.0
                 isSwirl || type in 5..8 -> {
                     val dirRad = chart.resolvedDirections.getOrElse(i) { 0.0 } * PI / 180.0

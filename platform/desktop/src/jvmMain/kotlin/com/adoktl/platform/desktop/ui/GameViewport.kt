@@ -25,12 +25,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.SwingPanel
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -43,6 +47,7 @@ import com.adoktl.play.HitMargin
 import com.adoktl.play.PlayState
 import com.adoktl.settings.AppSettings
 import com.adoktl.ui.LevelLoadingDialog
+import com.adoktl.ui.TexturePromptChoice
 import com.adoktl.ui.TimelinePanel
 import com.adoktl.ui.i18n.LocalStrings
 import com.adoktl.ui.theme.FpsGoodColor
@@ -59,11 +64,14 @@ fun GameViewport(
     showTimeline: Boolean = true,
     timelineCollapsed: Boolean = false,
     overlayBlocking: Boolean = false,
+    isFullscreen: Boolean = false,
     onToggleTimelineCollapse: () -> Unit = {},
+    onToggleFullscreen: () -> Unit = {},
     onBack: () -> Unit = {}
 ) {
     val loadState by session.loadState.collectAsState()
     val hudState by session.hudState.collectAsState()
+    val viewportFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(session) {
         session.start()
@@ -73,15 +81,29 @@ fun GameViewport(
     }
     LaunchedEffect(overlayBlocking) {
         session.setViewportVisible(!overlayBlocking)
+        if (!overlayBlocking && session.ready) {
+            try { viewportFocusRequester.requestFocus() } catch (_: Exception) {}
+            session.focusViewport()
+        }
+    }
+    LaunchedEffect(isFullscreen, session.ready) {
+        if (session.ready && !overlayBlocking) {
+            try { viewportFocusRequester.requestFocus() } catch (_: Exception) {}
+            session.focusViewport()
+        }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+            .focusRequester(viewportFocusRequester)
             .focusable()
             .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown || !session.ready) {
+                if (event.type != KeyEventType.KeyDown) {
+                    return@onPreviewKeyEvent false
+                }
+                if (!session.ready) {
                     return@onPreviewKeyEvent false
                 }
                 when (event.key) {
@@ -117,17 +139,20 @@ fun GameViewport(
                 }
             }
     ) {
-        // Top HUD Strip: sits cleanly above heavyweight AWT SwingPanel so Compose pills never get occluded
-        TopViewportHud(
-            hud = hudState,
-            ready = session.ready,
-            showDetailedStats = appSettings.showStats,
-            onResetCamera = { session.resetPreviewCamera() }
-        )
+        if (!isFullscreen) {
+            // Top HUD Strip: sits cleanly above heavyweight AWT SwingPanel so Compose pills never get occluded
+            TopViewportHud(
+                hud = hudState,
+                ready = session.ready,
+                showDetailedStats = appSettings.showStats,
+                onResetCamera = { session.resetPreviewCamera() }
+            )
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
 
-        // Center GL Viewport (mounted only after loading dialog finishes so AWTGLCanvas never obscures dialog)
+        // Center GL Viewport: stays mounted at 1dp (black corner) during final GPU upload/warm-up
+        // so LevelLoadingDialog stays visible until every texture & shader is ready (zero white screen).
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -135,39 +160,58 @@ fun GameViewport(
                 .background(Color.Black),
             contentAlignment = Alignment.Center
         ) {
-            if (session.ready && !loadState.visible) {
-                SwingPanel(
-                    factory = {
-                        JPanel(BorderLayout()).apply {
-                            background = java.awt.Color.BLACK
-                            val canvas = session.createCanvas()
-                            add(canvas, BorderLayout.CENTER)
-                            val vis = !overlayBlocking
-                            isVisible = vis
-                            canvas.isVisible = vis
-                            session.startRenderLoop()
-                        }
-                    },
-                    update = { panel ->
+            val showCanvasFull = session.ready && !loadState.visible && !overlayBlocking
+            SwingPanel(
+                factory = {
+                    JPanel(BorderLayout()).apply {
+                        background = java.awt.Color.BLACK
+                        val canvas = session.createCanvas()
+                        add(canvas, BorderLayout.CENTER)
                         val vis = !overlayBlocking
-                        if (panel.isVisible != vis) panel.isVisible = vis
-                        if (panel.componentCount > 0) {
-                            val c = panel.getComponent(0)
-                            if (c.isVisible != vis) c.isVisible = vis
+                        isVisible = vis
+                        canvas.isVisible = vis
+                        canvas.isFocusable = showCanvasFull
+                        if (session.ready) session.startRenderLoop()
+                    }
+                },
+                update = { panel ->
+                    val vis = !overlayBlocking
+                    if (panel.isVisible != vis) panel.isVisible = vis
+                    if (panel.componentCount > 0) {
+                        val c = panel.getComponent(0)
+                        if (c.isVisible != vis) c.isVisible = vis
+                        if (c.isFocusable != showCanvasFull) c.isFocusable = showCanvasFull
+                        if (c.width != panel.width || c.height != panel.height) {
+                            panel.revalidate()
+                            panel.doLayout()
                         }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
+                    }
+                    if (session.ready) session.startRenderLoop()
+                },
+                modifier = if (showCanvasFull) {
+                    Modifier.fillMaxSize()
+                } else {
+                    Modifier.size(1.dp).align(Alignment.BottomEnd)
+                }
+            )
+            if (loadState.visible) {
                 LevelLoadingDialog(
                     state = loadState,
-                    onDismissError = onBack
+                    onDismissError = onBack,
+                    onTexturePromptChoice = { choice ->
+                        if (choice == TexturePromptChoice.CANCEL) {
+                            session.respondToTexturePrompt(choice)
+                            onBack()
+                        } else {
+                            session.respondToTexturePrompt(choice)
+                        }
+                    }
                 )
             }
         }
 
         // Integrated Bottom NLE Timeline Dock
-        if (showTimeline && session.ready) {
+        if (showTimeline && session.ready && !isFullscreen) {
             TimelinePanel(
                 overview = session.timelineOverview,
                 waveformPeaks = session.waveformPeaks,
@@ -276,6 +320,37 @@ private fun TopViewportHud(
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.primary
                         )
+                        if (hud.planetCount > 2) {
+                            val dotColors = intArrayOf(
+                                0xFFFF3B30.toInt(),
+                                0xFF3378FF.toInt(),
+                                0xFF4DB300.toInt(),
+                                0xFFFFCC00.toInt(),
+                                0xFFB31AFF.toInt(),
+                                0xFFFF1AB3.toInt(),
+                                0xFFFF661A.toInt(),
+                                0xFF1ACCE6.toInt()
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val shown = hud.planetCount.coerceIn(2, 8)
+                                for (idx in 0 until shown) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .background(Color(dotColors[idx]), CircleShape)
+                                    )
+                                }
+                                Text(
+                                    text = strings.multiPlanetBadge(hud.planetCount),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                        }
                         if (hud.combo > 0) {
                             Text(
                                 text = "${hud.combo}x",

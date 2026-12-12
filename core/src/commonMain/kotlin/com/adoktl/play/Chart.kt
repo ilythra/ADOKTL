@@ -17,14 +17,19 @@ import kotlin.math.sin
  */
 class Chart(val level: LevelData) {
 
-    val count: Int = level.angleData.size
+    val segmentCount: Int = level.angleData.size
 
-    val rawAngles: DoubleArray = DoubleArray(count) { level.angleData[it] }
+    /** ADOFAI charts always append 1 trailing destination tile after all angleData steps. */
+    val count: Int = if (segmentCount > 0) segmentCount + 1 else 0
 
-    /** Resolved path directions (999 replaced, last tile inherits the previous exit). */
+    val rawAngles: DoubleArray = DoubleArray(count) {
+        if (it < segmentCount) level.angleData[it] else 0.0
+    }
+
+    /** Resolved path directions (`angleData` for steps 0..N-1; trailing tile inherits incoming exit). */
     val resolvedDirections: DoubleArray = DoubleArray(count).also { arr ->
         var prev = 0.0
-        for (i in 0 until count) {
+        for (i in 0 until segmentCount) {
             val v = rawAngles[i]
             arr[i] = if (v == 999.0) prev + 180.0 else v
             prev = arr[i]
@@ -329,10 +334,14 @@ class Chart(val level: LevelData) {
             tileIsCW[i] = isCW
             tileBPM[i] = currentBPM
 
+            val directionSign = if (isCW) -1 else 1
+            val cdTicks = level.settings.countdownTicks.takeIf { it > 0 } ?: 4
+
             val pivotX = tileX[i]
             val pivotY = tileY[i]
             val startAngle = if (i == 0) {
-                (level.settings.rotation + 180.0) * Math.PI / 180.0
+                // Spin (cdTicks - 1) half-turns in directionSign to reach floor[0].entryangle (180° = -X).
+                Math.PI - directionSign * (cdTicks - 1) * Math.PI
             } else if (useLiveAngles || positionBreakFloors.contains(i)) {
                 atan2(tileY[i - 1] - pivotY, tileX[i - 1] - pivotX)
             } else {
@@ -343,8 +352,9 @@ class Chart(val level: LevelData) {
             val isMidspin = rawAngles[i] == 999.0
             var baseAngle: Double
             if (i == 0) {
-                val cdTicks = level.settings.countdownTicks.takeIf { it > 0 } ?: 4
-                val movedDeg = ((180.0 + tileAngles[i]) % 360.0 + 360.0) % 360.0
+                // scrLevelMaker.CalculateFloorAngleLengths: (cdTicks - 1)*π + GetAngleMoved(270°, exit, isCW).
+                // GetAngleMoved(180° math, resolved[0], isCW) equals tileAngles[0] mod 360.
+                val movedDeg = ((tileAngles[i] % 360.0) + 360.0) % 360.0
                 baseAngle = ((cdTicks - 1) * 180.0 + movedDeg) * Math.PI / 180.0
             } else if (isMidspin) {
                 baseAngle = 0.0
@@ -371,10 +381,9 @@ class Chart(val level: LevelData) {
             }
             if (holdLen > 0) sweepAngle += holdLen * 2 * Math.PI
 
-            val directionSign = if (isCW) -1 else 1
             val totalAngle = directionSign * (sweepAngle + extraRotation * 2 * Math.PI)
             tileTotalAngle[i] = totalAngle
-            prevExitAngle = startAngle + totalAngle
+            prevExitAngle = startAngle + totalAngle + Math.PI
 
             val rotationAmount = (sweepAngle + extraRotation * 2 * Math.PI) / (2 * Math.PI)
             val duration = rotationAmount * 2 * (60.0 / currentBPM)
@@ -536,17 +545,13 @@ class Chart(val level: LevelData) {
 
     // ── Time helpers ────────────────────────────────────────────────────────
 
-    /** timeInLevel offset: elapsedTime → tile timeline. Mirrors Player.getTimeOrigin(). */
-    fun timeOrigin(): Double {
-        val bpm0 = level.settings.bpm.takeIf { it > 0 } ?: 100.0
-        val spb0 = 60.0 / bpm0
-        val cd0 = (level.settings.countdownTicks.takeIf { it > 0 } ?: 4) * spb0
-        val offsetSec = level.settings.offset / 1000.0
-        val separate = isEnabled(level.settings.separateCountdownTime, true)
-        if (!separate) return offsetSec
-        val t1 = if (tileStartTimes.size > 1) tileStartTimes[1] else (cd0 - spb0)
-        return cd0 + offsetSec - t1
-    }
+    /**
+     * timeInLevel offset: elapsedTime -> tile timeline.
+     * Official `scrConductor` keeps `floor[0].entryTime = 0` at `dspTimeSong + offset`
+     * regardless of `separateCountdownTime` (which only delays music start by `cd0`),
+     * so `timeInLevel = elapsed - offsetSec`.
+     */
+    fun timeOrigin(): Double = level.settings.offset / 1000.0
 
     fun tileIndexAt(timeInLevel: Double): Int {
         if (count == 0) return 0
