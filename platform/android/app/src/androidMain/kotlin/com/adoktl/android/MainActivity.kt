@@ -254,7 +254,7 @@ fun AndroidFolderPickerButton(onResult: (FilePickResult) -> Unit) {
                     }
                     if (levels.isNotEmpty()) {
                         android.os.Handler(context.mainLooper).post {
-                            onResult(FilePickResult("", levels.first().name, uri.toString(), levels))
+                            onResult(FilePickResult("", levels.first().title, uri.toString(), levels))
                         }
                     }
                 } catch (e: Exception) {

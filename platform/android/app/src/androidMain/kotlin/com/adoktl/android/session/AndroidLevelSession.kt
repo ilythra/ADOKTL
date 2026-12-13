@@ -688,7 +688,7 @@ class AndroidLevelSession(
         synchronized(playerLock) {
             val p = player ?: return
             if (p.state == PlayState.PLAYING && p.manualMode) {
-                p.onHit()
+                p.press()
                 emitHudLocked(p)
             }
         }

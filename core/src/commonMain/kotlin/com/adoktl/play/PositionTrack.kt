@@ -2,6 +2,7 @@ package com.adoktl.play
 
 import com.adoktl.level.LevelData
 import com.adoktl.level.LevelAction
+import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -52,7 +53,7 @@ class PositionTrack(private val level: LevelData) {
                 raw == 999.0 -> angle + 180.0
                 else -> raw
             }
-            val rad = Math.toRadians(angle)
+            val rad = angle * PI / 180.0
             px += cos(rad)
             py += sin(rad)
         }

@@ -10,6 +10,7 @@ import com.adoktl.math.Vector3
 import com.adoktl.util.currentTimeMillis
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlin.concurrent.Volatile
 
 enum class PlayerState { IDLE, PLAYING, PAUSED, STOPPED, FINISHED }
 enum class JudgmentType { NONE, PERFECT, GOOD, MISS }

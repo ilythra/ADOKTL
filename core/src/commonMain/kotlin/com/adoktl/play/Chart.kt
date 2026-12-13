@@ -2,6 +2,7 @@ package com.adoktl.play
 
 import com.adoktl.level.LevelAction
 import com.adoktl.level.LevelData
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -138,7 +139,7 @@ class Chart(val level: LevelData) {
     val totalRotation: Double
         get() {
             var sum = 0.0
-            for (i in 0 until count - 1) sum += abs(tileTotalAngle[i]) / (2.0 * Math.PI)
+            for (i in 0 until count - 1) sum += abs(tileTotalAngle[i]) / (2.0 * PI)
             return sum
         }
 
@@ -341,7 +342,7 @@ class Chart(val level: LevelData) {
             val pivotY = tileY[i]
             val startAngle = if (i == 0) {
                 // Spin (cdTicks - 1) half-turns in directionSign to reach floor[0].entryangle (180° = -X).
-                Math.PI - directionSign * (cdTicks - 1) * Math.PI
+                PI - directionSign * (cdTicks - 1) * PI
             } else if (useLiveAngles || positionBreakFloors.contains(i)) {
                 atan2(tileY[i - 1] - pivotY, tileX[i - 1] - pivotX)
             } else {
@@ -355,18 +356,18 @@ class Chart(val level: LevelData) {
                 // scrLevelMaker.CalculateFloorAngleLengths: (cdTicks - 1)*π + GetAngleMoved(270°, exit, isCW).
                 // GetAngleMoved(180° math, resolved[0], isCW) equals tileAngles[0] mod 360.
                 val movedDeg = ((tileAngles[i] % 360.0) + 360.0) % 360.0
-                baseAngle = ((cdTicks - 1) * 180.0 + movedDeg) * Math.PI / 180.0
+                baseAngle = ((cdTicks - 1) * 180.0 + movedDeg) * PI / 180.0
             } else if (isMidspin) {
                 baseAngle = 0.0
             } else {
-                baseAngle = tileAngles[i] * Math.PI / 180.0
+                baseAngle = tileAngles[i] * PI / 180.0
             }
             if (isCW) baseAngle = -baseAngle
 
             var sweepAngle = abs(baseAngle)
             if (i > 0 && !isMidspin && numPlanets > 2) {
-                val inverse = Math.PI * (numPlanets - 2) / numPlanets
-                val tau = 2 * Math.PI
+                val inverse = PI * (numPlanets - 2) / numPlanets
+                val tau = 2 * PI
                 if (rawAngles[i - 1] != 999.0) {
                     sweepAngle = ((sweepAngle - inverse) % tau + tau) % tau
                 }
@@ -375,17 +376,17 @@ class Chart(val level: LevelData) {
 
             val holdLen = if (hasHolds && i > 0) tileHoldLength.getOrElse(i) { -1 } else -1
             if (holdLen >= 0 && i > 0) {
-                val tau = 2 * Math.PI
+                val tau = 2 * PI
                 val nearZero = sweepAngle <= 1e-5 || abs(sweepAngle - tau) <= 1e-5
                 tileHoldDistance[i] = if (nearZero) 0.0 else (holdLen * 2 + 1) * tileHoldMultiplier.getOrElse(i) { 1.0 }
             }
-            if (holdLen > 0) sweepAngle += holdLen * 2 * Math.PI
+            if (holdLen > 0) sweepAngle += holdLen * 2 * PI
 
-            val totalAngle = directionSign * (sweepAngle + extraRotation * 2 * Math.PI)
+            val totalAngle = directionSign * (sweepAngle + extraRotation * 2 * PI)
             tileTotalAngle[i] = totalAngle
-            prevExitAngle = startAngle + totalAngle + Math.PI
+            prevExitAngle = startAngle + totalAngle + PI
 
-            val rotationAmount = (sweepAngle + extraRotation * 2 * Math.PI) / (2 * Math.PI)
+            val rotationAmount = (sweepAngle + extraRotation * 2 * PI) / (2 * PI)
             val duration = rotationAmount * 2 * (60.0 / currentBPM)
             tileDurations[i] = duration
             tileExtraRotations[i] = extraRotation
@@ -501,7 +502,7 @@ class Chart(val level: LevelData) {
             }
         }
 
-        val twoPi = Math.PI * 2
+        val twoPi = PI * 2
         fun mod2pi(x: Double): Double = ((x % twoPi) + twoPi) % twoPi
         val pitch = max(0.1, level.settings.pitch / 100.0)
 
@@ -512,11 +513,11 @@ class Chart(val level: LevelData) {
             val total = tileTotalAngle[i]
             val b = if (tileIsCW[i]) 1.0 else -1.0
             val entry = tileStartAngle[i]
-            val baseAngle = total + b * eb * Math.PI
+            val baseAngle = total + b * eb * PI
             val aLen = abs(baseAngle)
-            val de = (Math.PI - aLen) * b
+            val de = (PI - aLen) * b
             val targetExit = entry + baseAngle
-            val snap = targetExit + Math.PI * (eb + 1.0) * b - de
+            val snap = targetExit + PI * (eb + 1.0) * b - de
             val m2 = mod2pi(entry)
             val m6 = mod2pi(snap)
             val num7 = act * (m2 - m6) * b * if (m6 < m2) 1.0 else -1.0

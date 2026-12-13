@@ -133,7 +133,7 @@ tasks.register<Copy>("packageReleaseXapk") {
 
     outputs.dir(outDir)
 
-    from(outDir) { exclude("*.apk", "manifest.json") }
+    from(outDir) { exclude("*.apk", "*.xapk", "manifest.json") }
 
     from(releaseApkDir) {
         include("*.apk")

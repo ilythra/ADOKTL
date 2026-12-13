@@ -3,6 +3,7 @@ package com.adoktl.play
 import com.adoktl.level.LevelAction
 import com.adoktl.level.LevelData
 import com.adoktl.math.EasingFunctions
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
@@ -275,7 +276,7 @@ class TimelineManager(
             val offsetY = if (positionUsed && offset?.getOrNull(1) is Number) (offset[1] as Number).toDouble() else null
 
             val rotationOffset = if (rotationUsed) {
-                ((event["rotationOffset"] as? Number)?.toDouble() ?: 0.0) * Math.PI / 180.0
+                ((event["rotationOffset"] as? Number)?.toDouble() ?: 0.0) * PI / 180.0
             } else null
 
             var scaleX: Double? = null
@@ -433,7 +434,7 @@ class TimelineManager(
                 val seed = floor * 7919
                 val dx = seededRandom(seed) * range * 2 - range
                 val dy = seededRandom(seed + 1) * range * 2 - range
-                val dr = (seededRandom(seed + 2) * 150 - 75) * Math.PI / 180.0
+                val dr = (seededRandom(seed + 2) * 150 - 75) * PI / 180.0
                 addKeyframe(entity, "positionX", 0.0, baseX + dx, null)
                 addKeyframe(entity, "positionY", 0.0, baseY + dy, null)
                 addKeyframe(entity, "rotation", 0.0, baseRot + dr, null)
@@ -455,10 +456,10 @@ class TimelineManager(
             "Grow_Spin" -> {
                 addKeyframe(entity, "scaleX", 0.0, 0.0, null)
                 addKeyframe(entity, "scaleY", 0.0, 0.0, null)
-                addKeyframe(entity, "rotation", 0.0, baseRot - Math.PI, null)
+                addKeyframe(entity, "rotation", 0.0, baseRot - PI, null)
                 addKeyframe(entity, "scaleX", appearStart, 0.0, null)
                 addKeyframe(entity, "scaleY", appearStart, 0.0, null)
-                addKeyframe(entity, "rotation", appearStart, baseRot - Math.PI, null)
+                addKeyframe(entity, "rotation", appearStart, baseRot - PI, null)
                 pushTween(entity, "scaleX", appearStart, appearEnd, baseSX, easyEase, baseSX)
                 pushTween(entity, "scaleY", appearStart, appearEnd, baseSY, easyEase, baseSY)
                 pushTween(entity, "rotation", appearStart, appearEnd, baseRot, sineOut, baseRot)
@@ -516,7 +517,7 @@ class TimelineManager(
                 val seed = floor * 3571 + 1000
                 val dx = seededRandom(seed) * range * 2 - range
                 val dy = seededRandom(seed + 1) * range * 2 - range
-                val dr = (seededRandom(seed + 2) * 150 - 75) * Math.PI / 180.0
+                val dr = (seededRandom(seed + 2) * 150 - 75) * PI / 180.0
                 pushTween(entity, "positionX", start, end, baseX + dx, sineOut, baseX)
                 pushTween(entity, "positionY", start, end, baseY + dy, sineOut, baseY)
                 pushTween(entity, "rotation", start, end, baseRot + dr, sineOut, baseRot)
@@ -536,7 +537,7 @@ class TimelineManager(
             "Shrink_Spin" -> {
                 pushTween(entity, "scaleX", start, end, 0.0, sineOut, baseSX)
                 pushTween(entity, "scaleY", start, end, 0.0, sineOut, baseSY)
-                pushTween(entity, "rotation", start, end, baseRot - Math.PI, sineOut, baseRot)
+                pushTween(entity, "rotation", start, end, baseRot - PI, sineOut, baseRot)
             }
             "Fade" -> pushTween(entity, "opacity", start, end, 0.0, "Linear", baseOp)
         }
