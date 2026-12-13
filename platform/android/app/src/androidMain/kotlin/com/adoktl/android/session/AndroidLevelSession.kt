@@ -33,6 +33,7 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
@@ -352,7 +353,7 @@ class AndroidLevelSession(
             timelineOverview = overview
 
             AndroidSafResolver.parseSafRef(resolvedBaseDir)?.let { safRef ->
-                val stagingDir = sessionTempDir ?: AndroidLevelArchive.createSessionTempDir(appContext).also {
+                val stagingDir = sessionTempDir ?: AndroidLevelArchive.createSessionTempDir(appContext, "saf").also {
                     sessionTempDir = it
                 }
                 _loadState.value = LevelLoadState(

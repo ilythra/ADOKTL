@@ -470,22 +470,21 @@ object AndroidSafResolver {
             pRel.startsWith("$tRel/", ignoreCase = true)
     }
 
-    private fun chartNeedsExternalAssets(file: File): Boolean = try {
-        val raw = file.readText()
-        val parsed = LevelParser.parse(raw)
-        if (parsed.settings.songFilename.isNotBlank() ||
-            parsed.settings.bgImage.isNotBlank() ||
-            parsed.settings.trackTexture.isNotBlank()
-        ) {
-            return true
+    private fun chartNeedsExternalAssets(file: File): Boolean {
+        return try {
+            val raw = file.readText()
+            val parsed = LevelParser.parse(raw)
+            parsed.settings.songFilename.isNotBlank() ||
+                parsed.settings.bgImage.isNotBlank() ||
+                parsed.settings.trackTexture.isNotBlank() ||
+                parsed.decorations.any { it.getString("decorationImage").isNotBlank() } ||
+                parsed.actions.any { a ->
+                    a.getString("bgImage").isNotBlank() ||
+                        a.getString("decorationImage").isNotBlank() ||
+                        a.getString("trackTexture").isNotBlank()
+                }
+        } catch (_: Throwable) {
+            false
         }
-        if (parsed.decorations.any { it.decorationImage.isNotBlank() }) {
-            return true
-        }
-        parsed.actions.any { a ->
-            !a.bgImage.isNullOrBlank() || !a.decorationImage.isNullOrBlank() || !a.trackTexture.isNullOrBlank()
-        }
-    } catch (_: Throwable) {
-        false
     }
 }
