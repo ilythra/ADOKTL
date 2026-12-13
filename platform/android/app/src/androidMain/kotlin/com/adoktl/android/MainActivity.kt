@@ -13,8 +13,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -31,12 +33,20 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.adoktl.android.session.AndroidLevelArchive
 import com.adoktl.android.session.AndroidLevelSession
+import com.adoktl.android.session.AndroidSafResolver
 import com.adoktl.android.ui.AndroidGameViewport
 import com.adoktl.ui.ADOKTLApp
 import com.adoktl.ui.FilePickResult
 import com.adoktl.ui.LevelEntry
 import com.adoktl.ui.ZipArchiveSelection
+import com.adoktl.ui.theme.ADOKTLTheme
 import com.adoktl.util.DebugLog
+import java.util.Locale
+
+private data class PendingFolderPermissionRequest(
+    val resolution: AndroidSafResolver.OpenDocResolution.NeedsFolderPermission,
+    val onPicked: ((FilePickResult) -> Unit)?
+)
 
 class MainActivity : ComponentActivity() {
 
@@ -45,11 +55,27 @@ class MainActivity : ComponentActivity() {
 
         var initialFilePath: String? = null
         var initialTitle = ""
+        var initialBaseDir: String? = null
         intent?.data?.let { uri ->
             try {
                 val copied = AndroidLevelArchive.copyUriToCache(this, uri)
-                initialFilePath = copied.file.absolutePath
-                initialTitle = copied.displayName
+                if (AndroidLevelArchive.isZipFile(copied.file) || AndroidLevelArchive.isIlytxFile(copied.file)) {
+                    initialFilePath = copied.file.absolutePath
+                    initialTitle = copied.displayName
+                } else {
+                    when (val res = AndroidSafResolver.prepareOpenedAdofai(this, uri, copied.file, copied.displayName)) {
+                        is AndroidSafResolver.OpenDocResolution.DirectFile -> {
+                            initialFilePath = res.file.absolutePath
+                            initialTitle = res.displayName
+                            initialBaseDir = res.baseDir
+                        }
+                        is AndroidSafResolver.OpenDocResolution.NeedsFolderPermission -> {
+                            initialFilePath = copied.file.absolutePath
+                            initialTitle = copied.displayName
+                            initialBaseDir = copied.file.parentFile?.absolutePath
+                        }
+                    }
+                }
             } catch (e: Exception) {
                 DebugLog.log("Failed to open intent URI: ${e.message}")
             }
@@ -69,6 +95,47 @@ class MainActivity : ComponentActivity() {
             var pendingPickedCallback by remember { mutableStateOf<((FilePickResult) -> Unit)?>(null) }
             var pendingZipCallback by remember { mutableStateOf<((ZipArchiveSelection) -> Unit)?>(null) }
             var pendingErrCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
+            var pendingFolderPrompt by remember { mutableStateOf<PendingFolderPermissionRequest?>(null) }
+
+            val treePermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocumentTree()
+            ) { treeUri: Uri? ->
+                val req = pendingFolderPrompt
+                pendingFolderPrompt = null
+                if (req == null) return@rememberLauncherForActivityResult
+                if (treeUri == null) {
+                    req.onPicked?.invoke(
+                        FilePickResult(
+                            json = "",
+                            title = req.resolution.displayName,
+                            baseUri = req.resolution.copiedFile.parentFile?.absolutePath,
+                            filePath = req.resolution.copiedFile.absolutePath
+                        )
+                    )
+                    return@rememberLauncherForActivityResult
+                }
+                Thread({
+                    val safRef = AndroidSafResolver.resolveTreeForDocument(
+                        context = this@MainActivity,
+                        treeUri = treeUri,
+                        originalDocUri = req.resolution.documentUri,
+                        displayName = req.resolution.displayName
+                    )
+                    runOnUiThread {
+                        req.onPicked?.invoke(
+                            FilePickResult(
+                                json = "",
+                                title = req.resolution.displayName,
+                                baseUri = safRef,
+                                filePath = req.resolution.copiedFile.absolutePath
+                            )
+                        )
+                    }
+                }, "ADOKTL-SafTreeGrant").apply {
+                    isDaemon = true
+                    start()
+                }
+            }
 
             val documentLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.OpenDocument()
@@ -128,15 +195,31 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             else -> {
-                                runOnUiThread {
-                                    onPicked?.invoke(
-                                        FilePickResult(
-                                            json = "",
-                                            title = displayName,
-                                            baseUri = file.parentFile?.absolutePath,
-                                            filePath = file.absolutePath
-                                        )
+                                when (
+                                    val resolved = AndroidSafResolver.prepareOpenedAdofai(
+                                        context = this@MainActivity,
+                                        uri = uri,
+                                        copiedFile = file,
+                                        displayName = displayName
                                     )
+                                ) {
+                                    is AndroidSafResolver.OpenDocResolution.DirectFile -> {
+                                        runOnUiThread {
+                                            onPicked?.invoke(
+                                                FilePickResult(
+                                                    json = "",
+                                                    title = resolved.displayName,
+                                                    baseUri = resolved.baseDir,
+                                                    filePath = resolved.file.absolutePath
+                                                )
+                                            )
+                                        }
+                                    }
+                                    is AndroidSafResolver.OpenDocResolution.NeedsFolderPermission -> {
+                                        runOnUiThread {
+                                            pendingFolderPrompt = PendingFolderPermissionRequest(resolved, onPicked)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -155,7 +238,7 @@ class MainActivity : ComponentActivity() {
             ADOKTLApp(
                 initialLevelJson = null,
                 initialTitle = initialTitle,
-                initialBaseDir = null,
+                initialBaseDir = initialBaseDir,
                 initialFilePath = initialFilePath,
                 isFullscreen = isFullscreen,
                 onToggleFullscreen = { isFullscreen = !isFullscreen },
@@ -209,6 +292,66 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             )
+
+            val folderReq = pendingFolderPrompt
+            if (folderReq != null) {
+                val isZh = Locale.getDefault().language.startsWith("zh", ignoreCase = true)
+                ADOKTLTheme(darkTheme = true) {
+                    AlertDialog(
+                        onDismissRequest = {
+                            val req = pendingFolderPrompt
+                            pendingFolderPrompt = null
+                            req?.onPicked?.invoke(
+                                FilePickResult(
+                                    json = "",
+                                    title = req.resolution.displayName,
+                                    baseUri = req.resolution.copiedFile.parentFile?.absolutePath,
+                                    filePath = req.resolution.copiedFile.absolutePath
+                                )
+                            )
+                        },
+                        title = {
+                            Text(if (isZh) "需要授权谱面目录" else "Folder Access Needed")
+                        },
+                        text = {
+                            Text(
+                                if (isZh) {
+                                    "当前谱面引用了同目录下的音频或贴图资源。受 Android 安全限制，单个文件无法直接读取同目录资源。\n\n请选择一次该谱面所在文件夹（若授权整个谱库根目录，后续子目录谱面可自动读取）。"
+                                } else {
+                                    "This chart references companion audio or image files. Under Android Scoped Storage, opening a single document does not grant sibling file access.\n\nGrant folder access once (you can select the parent library folder so nested charts work automatically)."
+                                }
+                            )
+                        },
+                        confirmButton = {
+                            Button(onClick = {
+                                try {
+                                    treePermissionLauncher.launch(folderReq.resolution.initialFolderUri)
+                                } catch (_: Throwable) {
+                                    treePermissionLauncher.launch(null)
+                                }
+                            }) {
+                                Text(if (isZh) "授权文件夹" else "Grant Folder")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = {
+                                val req = pendingFolderPrompt
+                                pendingFolderPrompt = null
+                                req?.onPicked?.invoke(
+                                    FilePickResult(
+                                        json = "",
+                                        title = req.resolution.displayName,
+                                        baseUri = req.resolution.copiedFile.parentFile?.absolutePath,
+                                        filePath = req.resolution.copiedFile.absolutePath
+                                    )
+                                )
+                            }) {
+                                Text(if (isZh) "仅加载谱面" else "Chart Only")
+                            }
+                        }
+                    )
+                }
+            }
         }
     }
 
@@ -246,15 +389,19 @@ fun AndroidFolderPickerButton(onResult: (FilePickResult) -> Unit) {
                     )
                     val adofaiFiles = findAllAdofai(context, uri)
                     if (adofaiFiles.isEmpty()) return@Thread
-                    val levels = adofaiFiles.mapNotNull { (fileUri, name) ->
+                    val levels = adofaiFiles.mapNotNull { (fileUri, displayTitle, parentDocId) ->
                         val json = context.contentResolver.openInputStream(fileUri)?.use {
                             it.reader().readText()
                         } ?: return@mapNotNull null
-                        LevelEntry(json, name)
+                        LevelEntry(
+                            json = json,
+                            title = displayTitle,
+                            baseUri = AndroidSafResolver.encodeSafRef(uri, parentDocId)
+                        )
                     }
                     if (levels.isNotEmpty()) {
                         android.os.Handler(context.mainLooper).post {
-                            onResult(FilePickResult("", levels.first().title, uri.toString(), levels))
+                            onResult(FilePickResult("", levels.first().title, levels.first().baseUri ?: uri.toString(), levels))
                         }
                     }
                 } catch (e: Exception) {
@@ -279,9 +426,10 @@ fun AndroidFolderPickerButton(onResult: (FilePickResult) -> Unit) {
 private fun findAllAdofai(
     context: Context,
     treeUri: Uri,
-    parentDocId: String? = null
-): List<Pair<Uri, String>> {
-    val result = mutableListOf<Pair<Uri, String>>()
+    parentDocId: String? = null,
+    relPrefix: String = ""
+): List<Triple<Uri, String, String>> {
+    val result = mutableListOf<Triple<Uri, String, String>>()
     val docId = parentDocId ?: DocumentsContract.getTreeDocumentId(treeUri)
     val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
     val cursor = context.contentResolver.query(childrenUri, null, null, null, null)
@@ -294,9 +442,11 @@ private fun findAllAdofai(
             val mime = if (mimeCol >= 0) it.getString(mimeCol) else null
             val name = if (nameCol >= 0) it.getString(nameCol) else continue
             if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                result.addAll(findAllAdofai(context, treeUri, childId))
+                val nextPrefix = if (relPrefix.isEmpty()) name else "$relPrefix/$name"
+                result.addAll(findAllAdofai(context, treeUri, childId, nextPrefix))
             } else if (name.endsWith(".adofai", ignoreCase = true)) {
-                result.add(DocumentsContract.buildDocumentUriUsingTree(treeUri, childId) to name)
+                val title = if (relPrefix.isEmpty()) name else "$relPrefix/$name"
+                result.add(Triple(DocumentsContract.buildDocumentUriUsingTree(treeUri, childId), title, docId))
             }
         }
     }

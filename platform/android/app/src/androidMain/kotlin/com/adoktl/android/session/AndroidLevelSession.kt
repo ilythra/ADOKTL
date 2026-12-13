@@ -13,6 +13,8 @@ import com.adoktl.play.isEnabled
 import com.adoktl.play.resolvePlaybackElapsed
 import com.adoktl.render.gfx.GlesDevice
 import com.adoktl.render.gfx.SceneAssets
+import com.adoktl.render.scene.HudOverlayLine
+import com.adoktl.render.scene.HudOverlayState
 import com.adoktl.render.scene.SceneRenderer
 import com.adoktl.settings.AppSettings
 import com.adoktl.ui.LevelLoadState
@@ -349,6 +351,38 @@ class AndroidLevelSession(
             player = createdPlayer
             timelineOverview = overview
 
+            AndroidSafResolver.parseSafRef(resolvedBaseDir)?.let { safRef ->
+                val stagingDir = sessionTempDir ?: AndroidLevelArchive.createSessionTempDir(appContext).also {
+                    sessionTempDir = it
+                }
+                _loadState.value = LevelLoadState(
+                    visible = true,
+                    progress = 0.22f,
+                    stage = "Reading level assets"
+                )
+                val stagedAudio = AndroidSafResolver.stageNeededAssets(
+                    context = appContext,
+                    safRef = safRef,
+                    level = parsed,
+                    player = createdPlayer,
+                    stagingDir = stagingDir,
+                    isCancelled = { disposed }
+                ) { done, total ->
+                    val frac = if (total > 0) done.toFloat() / total else 1f
+                    _loadState.value = LevelLoadState(
+                        visible = true,
+                        progress = (0.22f + frac * 0.09f).coerceIn(0.22f, 0.31f),
+                        stage = "Reading level assets",
+                        detail = "$done / $total files"
+                    )
+                }
+                if (disposed) return
+                if (stagedAudio != null) {
+                    resolvedExplicitAudio = stagedAudio.absolutePath
+                }
+                resolvedBaseDir = stagingDir.absolutePath
+            }
+
             val (musicFile, pitch, volume) = resolveMusic(parsed)
             _loadState.value = LevelLoadState(
                 visible = true,
@@ -579,6 +613,7 @@ class AndroidLevelSession(
         lastNanos = now
 
         val viewportAspect = width.toDouble() / max(1, height).toDouble()
+        var hudOverlay = HudOverlayState(visible = false)
         val snapshot = synchronized(playerLock) {
             p.showTrail = appSettings.showTrail
             p.trailSampleMode = appSettings.trailSampleMode
@@ -615,16 +650,65 @@ class AndroidLevelSession(
                 emitHudLocked(p)
                 lastHudEmitNanos = now
             }
+            hudOverlay = buildHudOverlayLocked(p)
             snap
         }
 
         renderer.beginFrame(width, height, snapshot.background)
         renderer.render(snapshot)
+        renderer.renderHudOverlay(hudOverlay)
         renderer.endFrame()
         if (!firstFrameCompleted) {
             firstFrameCompleted = true
             _loadState.value = LevelLoadState(visible = false, progress = 1f, stage = "Ready")
         }
+    }
+
+    private fun buildHudOverlayLocked(p: LevelPlayer): HudOverlayState {
+        val count = p.chart.count
+        val safeTile = p.currentTile.coerceIn(0, max(0, count - 1))
+        val fpsInt = currentFps.roundToInt().coerceAtLeast(0)
+        val msTenths = (currentFrameMs * 10f).roundToInt() / 10f
+        val stateTag = when (p.state) {
+            PlayState.IDLE -> "PREVIEW"
+            PlayState.PLAYING -> "PLAY"
+            PlayState.PAUSED -> "PAUSE"
+            PlayState.FINISHED -> "CLEAR"
+            PlayState.DEAD -> "FAIL"
+        }
+        val modeTag = if (p.manualMode) "MANUAL" else "AUTO"
+        val line1 = if (appSettings.showStats) {
+            "$fpsInt FPS  ${msTenths}ms  |  $stateTag  |  $modeTag"
+        } else {
+            "$fpsInt FPS  |  $stateTag  |  $modeTag"
+        }
+
+        val bpmRounded = (p.chart.tileBPM.getOrElse(safeTile) { 100.0 } * 10.0).roundToInt() / 10.0
+        val planets = p.chart.tileNumPlanets.getOrElse(safeTile) { 2 }
+        val planetTag = if (planets > 2) "  |  ${planets}P" else ""
+        val line2 = "$bpmRounded BPM  |  ${p.currentTile}/$count$planetTag"
+
+        val lines = ArrayList<HudOverlayLine>(3)
+        val stateColor = when (p.state) {
+            PlayState.PLAYING -> 0xCCE8F7FF.toInt()
+            PlayState.PAUSED -> 0xCCFFE6B0.toInt()
+            PlayState.DEAD -> 0xCCFFB4AB.toInt()
+            else -> 0xCCE0ECFF.toInt()
+        }
+        lines.add(HudOverlayLine(text = line1, colorArgb = stateColor, scale = 1.0f))
+        lines.add(HudOverlayLine(text = line2, colorArgb = 0xBFE2E8F0.toInt(), scale = 0.88f))
+        if (p.manualMode && (p.combo > 0 || p.judgement != null)) {
+            val judg = p.judgement
+            val judgStr = judg?.let { " (${it.name.replace('_', ' ')})" } ?: ""
+            lines.add(
+                HudOverlayLine(
+                    text = "Combo ${p.combo}$judgStr",
+                    colorArgb = 0xCC99F6E4.toInt(),
+                    scale = 0.86f
+                )
+            )
+        }
+        return HudOverlayState(visible = true, lines = lines)
     }
 
     private fun emitHudLocked(p: LevelPlayer) {

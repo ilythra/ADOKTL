@@ -393,6 +393,11 @@ class AndroidGameAudio {
         val mime = audioFmt.getString(MediaFormat.KEY_MIME)!!
         var sampleRate = audioFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
         var channels = audioFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+        var pcmEncoding = if (audioFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+            audioFmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
+        } else {
+            AudioFormat.ENCODING_PCM_16BIT
+        }
         val pcmOut = ByteArrayOutputStream(256 * 1024)
 
         val codec = MediaCodec.createDecoderByType(mime)
@@ -429,6 +434,9 @@ class AndroidGameAudio {
                         if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
                             channels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                         }
+                        if (outFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                            pcmEncoding = outFmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                        }
                     }
                     outIdx >= 0 -> {
                         val outBuf = codec.getOutputBuffer(outIdx)
@@ -453,9 +461,21 @@ class AndroidGameAudio {
         }
 
         val rawBytes = pcmOut.toByteArray()
-        val shortBuf = java.nio.ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-        val shorts = ShortArray(shortBuf.remaining())
-        shortBuf.get(shorts)
+        val shorts = when (pcmEncoding) {
+            AudioFormat.ENCODING_PCM_FLOAT -> {
+                val floatBuf = java.nio.ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+                val arr = ShortArray(floatBuf.remaining())
+                for (i in arr.indices) {
+                    val sample = floatBuf.get().coerceIn(-1f, 1f)
+                    arr[i] = (sample * 32767f).toInt().toShort()
+                }
+                arr
+            }
+            else -> {
+                val shortBuf = java.nio.ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                ShortArray(shortBuf.remaining()).also { shortBuf.get(it) }
+            }
+        }
         return PcmMixer.toStereo44k(shorts, max(1, channels), max(8000, sampleRate), speed)
     }
 }

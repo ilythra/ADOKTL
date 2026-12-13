@@ -17,7 +17,11 @@ import androidx.compose.ui.unit.sp
 import com.adoktl.settings.AppSettings
 import com.adoktl.ui.i18n.LocalStrings
 
-data class LevelEntry(val json: String, val title: String)
+data class LevelEntry(
+    val json: String,
+    val title: String,
+    val baseUri: String? = null
+)
 
 data class FilePickResult(
     val json: String,
@@ -124,7 +128,7 @@ fun LevelSelectScreen(
                             }
                             result.levels.size == 1 -> {
                                 val only = result.levels[0]
-                                onFileSelected(FilePickResult(only.json, only.title, result.baseUri))
+                                onFileSelected(FilePickResult(only.json, only.title, only.baseUri ?: result.baseUri))
                             }
                             else -> {
                                 pickResult = result
@@ -147,7 +151,7 @@ fun LevelSelectScreen(
                 ) {
                     levels.forEach { entry ->
                         Card(
-                            onClick = { onFileSelected(FilePickResult(entry.json, entry.title, pickResult?.baseUri)) },
+                            onClick = { onFileSelected(FilePickResult(entry.json, entry.title, entry.baseUri ?: pickResult?.baseUri)) },
                             shape = RoundedCornerShape(12.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow

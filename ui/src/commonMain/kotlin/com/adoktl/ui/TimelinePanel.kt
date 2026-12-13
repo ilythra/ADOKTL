@@ -3,6 +3,7 @@ package com.adoktl.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -101,7 +102,7 @@ private const val RULER_HEIGHT_DP = 24f
 private const val AUDIO_HEIGHT_DP = 32f
 private const val BASE_SUB_ROW_DP = 22f
 private const val MAX_SUB_ROW_DP = 36f
-private const val SCROLLBAR_HEIGHT_DP = 9f
+private const val SCROLLBAR_HEIGHT_DP = 26f
 private const val HEADER_WIDTH_DP = 96f
 private const val MIN_TIMELINE_PPS = 8f
 private const val MAX_TIMELINE_PPS = 1600f
@@ -260,7 +261,7 @@ fun TimelinePanel(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(10.dp)
+                    .height(14.dp)
                     .background(MaterialTheme.colorScheme.surfaceContainer)
                     .pointerInput(Unit) {
                         detectDragGestures { change, dragAmount ->
@@ -274,8 +275,8 @@ fun TimelinePanel(
                 Icon(
                     imageVector = Icons.Default.DragHandle,
                     contentDescription = strings.resizeTimeline,
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
                 )
             }
 
@@ -1109,7 +1110,7 @@ fun TimelinePanel(
                             }
                         }
                         .pointerInput(duration, pixelsPerSecond) {
-                            detectDragGestures { change, _ ->
+                            detectHorizontalDragGestures { change, _ ->
                                 change.consume()
                                 val ratio = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
                                 val visSpan = (viewportWidthPx / pixelsPerSecond).toDouble()
@@ -1119,13 +1120,24 @@ fun TimelinePanel(
                         }
                 ) {
                     val w = size.width
-                    val visFrac = ((w / pixelsPerSecond) / duration.toFloat()).coerceIn(0.05f, 1f)
+                    val visFrac = ((w / pixelsPerSecond) / duration.toFloat()).coerceIn(0.06f, 1f)
                     val startFrac = (scrollTime / duration).toFloat().coerceIn(0f, 1f - visFrac)
+                    val trackH = 10.dp.toPx().coerceAtMost((size.height - 4.dp.toPx()).coerceAtLeast(4f))
+                    val trackY = (size.height - trackH) * 0.5f
+                    val trackRadius = CornerRadius(trackH * 0.5f, trackH * 0.5f)
+                    val thumbW = (visFrac * w).coerceIn(minOf(w, 36.dp.toPx()), w.coerceAtLeast(1f))
+                    val thumbX = (startFrac * w).coerceIn(0f, (w - thumbW).coerceAtLeast(0f))
                     drawRoundRect(
-                        color = primaryColor.copy(alpha = 0.6f),
-                        topLeft = Offset(startFrac * w, 1.5f),
-                        size = Size((visFrac * w).coerceAtLeast(24f), (size.height - 3f).coerceAtLeast(3f)),
-                        cornerRadius = CornerRadius(3f, 3f)
+                        color = surfaceHighest.copy(alpha = 0.85f),
+                        topLeft = Offset(2.dp.toPx(), trackY),
+                        size = Size((w - 4.dp.toPx()).coerceAtLeast(8f), trackH),
+                        cornerRadius = trackRadius
+                    )
+                    drawRoundRect(
+                        color = primaryColor.copy(alpha = 0.78f),
+                        topLeft = Offset(thumbX, trackY),
+                        size = Size(thumbW, trackH),
+                        cornerRadius = trackRadius
                     )
                 }
             }
@@ -1223,7 +1235,7 @@ private fun CollapsedTimelineBar(
                 Canvas(
                     modifier = Modifier
                         .weight(1f)
-                        .height(20.dp)
+                        .height(34.dp)
                         .pointerInput(duration) {
                             detectTapGestures { pos ->
                                 val frac = (pos.x / size.width.toFloat()).coerceIn(0f, 1f)
@@ -1231,7 +1243,7 @@ private fun CollapsedTimelineBar(
                             }
                         }
                         .pointerInput(duration) {
-                            detectDragGestures(
+                            detectHorizontalDragGestures(
                                 onDragStart = { startPos ->
                                     val frac = (startPos.x / size.width.toFloat()).coerceIn(0f, 1f)
                                     val t = frac * duration
@@ -1240,7 +1252,7 @@ private fun CollapsedTimelineBar(
                                 },
                                 onDragEnd = { onSeek(lastCollapsedScrub, false) },
                                 onDragCancel = { onSeek(lastCollapsedScrub, false) },
-                                onDrag = { change, _ ->
+                                onHorizontalDrag = { change, _ ->
                                     change.consume()
                                     val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
                                     val t = frac * duration

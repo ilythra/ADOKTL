@@ -46,7 +46,8 @@ enum class GfxPipelineKey {
     HOLD,
     DECO,
     SCREEN_EFFECT,
-    FILTER
+    FILTER,
+    HUD
 }
 
 data class GfxVertexAttribute(
@@ -116,7 +117,11 @@ data class SceneAssets(
     val decorationTextures: List<GfxTexture?> = emptyList(),
     val decorationTextTextures: List<GfxTexture?> = emptyList(),
     val defaultBgTileTexture: GfxTexture? = null,
-    val floorGlowTexture: GfxTexture? = null
+    val floorGlowTexture: GfxTexture? = null,
+    val hudFontTexture: GfxTexture? = null,
+    val hudFontCols: Int = 16,
+    val hudFontRows: Int = 6,
+    val hudCharAspect: Float = 0.58f
 )
 
 interface GfxRenderTarget {

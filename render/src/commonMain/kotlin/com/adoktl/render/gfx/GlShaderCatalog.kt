@@ -61,6 +61,10 @@ object GlShaders {
         GfxPipelineKey.FILTER ->
             filterVertexSource(profile) to
                 GlFilterShaders.fragmentSource("Passthrough", profile)
+
+        GfxPipelineKey.HUD ->
+            "${profile.vertexHeader()}\n$HUD_VERT_BODY" to
+                "${profile.fragmentHeader()}\n$HUD_FRAG_BODY"
     }
 
     fun filterVertexSource(profile: GlShaderProfile = GlShaderProfile.GL_330_CORE): String =
@@ -501,6 +505,34 @@ void main() {
     } else {
         fragColor = texture(uSourceTex, clamp(vUv, 0.0, 1.0));
     }
+}
+"""
+
+    private const val HUD_VERT_BODY = """
+layout(location = 0) in vec2 aPos;
+layout(location = 1) in vec2 aUv;
+layout(location = 2) in vec4 aColor;
+uniform vec2 uScreenSize;
+out vec2 vUv;
+out vec4 vColor;
+void main() {
+    vec2 ndc = (aPos / max(uScreenSize, vec2(1.0))) * 2.0 - 1.0;
+    ndc.y = -ndc.y;
+    vUv = aUv;
+    vColor = aColor;
+    gl_Position = vec4(ndc, 0.0, 1.0);
+}
+"""
+
+    private const val HUD_FRAG_BODY = """
+in vec2 vUv;
+in vec4 vColor;
+uniform sampler2D uFontTex;
+out vec4 fragColor;
+void main() {
+    float alpha = texture(uFontTex, vUv).a;
+    if (alpha < 0.01) discard;
+    fragColor = vec4(vColor.rgb, vColor.a * alpha);
 }
 """
 }

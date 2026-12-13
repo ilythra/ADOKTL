@@ -86,7 +86,52 @@ object AndroidAssets {
             holdTexture = hold,
             trackEdgeTextures = loadTrackEdgeTextures(device, assets),
             defaultBgTileTexture = buildDefaultBgTileTexture(device),
-            floorGlowTexture = floorGlow
+            floorGlowTexture = floorGlow,
+            hudFontTexture = buildHudFontAtlas(device),
+            hudFontCols = 16,
+            hudFontRows = 6,
+            hudCharAspect = 48f / 72f
+        )
+    }
+
+    private fun buildHudFontAtlas(device: GfxDevice): GfxTexture {
+        val cols = 16
+        val rows = 6
+        val cellW = 48
+        val cellH = 72
+        val w = cols * cellW
+        val h = rows * cellH
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFFFFF.toInt()
+            textSize = 46f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val fm = paint.fontMetrics
+        val baselineInCell = (cellH - (fm.descent + fm.ascent)) * 0.5f
+        for (idx in 1 until 95) {
+            val code = idx + 32
+            val ch = code.toChar().toString()
+            val col = idx % cols
+            val row = idx / cols
+            val cx = col * cellW + cellW * 0.5f
+            val cy = row * cellH + baselineInCell
+            canvas.drawText(ch, cx, cy, paint)
+        }
+        val rgba = bitmapToRgba(bmp, flipY = false)
+        bmp.recycle()
+        return device.createTexture(
+            GfxTextureDesc(
+                width = w,
+                height = h,
+                format = GfxTextureFormat.RGBA8,
+                generateMipmaps = true,
+                clampToEdge = true,
+                linearFilter = true
+            ),
+            rgba
         )
     }
 

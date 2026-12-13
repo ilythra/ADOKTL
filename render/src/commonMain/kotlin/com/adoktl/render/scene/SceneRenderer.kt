@@ -33,6 +33,20 @@ import kotlin.math.sin
  * Backend-independent game scene renderer. It turns a [FrameSnapshot] into
  * pipelines/buffers/draw calls; the platform backend only knows [GfxDevice].
  */
+data class HudOverlayLine(
+    val text: String,
+    val colorArgb: Int = 0xD9FFFFFF.toInt(),
+    val scale: Float = 1f
+)
+
+data class HudOverlayState(
+    val visible: Boolean = true,
+    val lines: List<HudOverlayLine> = emptyList(),
+    val marginLeftPx: Float = 0f,
+    val marginTopPx: Float = 0f,
+    val baseFontHeightPx: Float = 0f
+)
+
 class SceneRenderer(private val device: GfxDevice) {
 
     private val tilePipeline: GfxPipeline
@@ -46,6 +60,7 @@ class SceneRenderer(private val device: GfxDevice) {
     private val decoMultiplyPipeline: GfxPipeline
     private val decoOpaquePipeline: GfxPipeline
     private val screenEffectPipeline: GfxPipeline
+    private val hudPipeline: GfxPipeline
     private val filterPipelines = HashMap<String, GfxPipeline?>()
 
     private val tileBatches = HashMap<String, TileBatch>()
@@ -85,6 +100,13 @@ class SceneRenderer(private val device: GfxDevice) {
     private var indicatorIndexBuffer: GfxBuffer? = null
     private var indicatorSpriteInstances = FloatArray(64 * 20)
     private var indicatorSpriteBuffer: GfxBuffer? = null
+
+    private val hudVertices = TrailBuilder.FloatList(8192)
+    private val hudIndices = TrailBuilder.IntList(4096)
+    private var hudVertexBuffer: GfxBuffer? = null
+    private var hudIndexBuffer: GfxBuffer? = null
+    private var hudVertexBufCapacityBytes = 0
+    private var hudIndexBufCapacityBytes = 0
 
     private val viewProj = FloatArray(16)
     private val ortho = FloatArray(16)
@@ -209,6 +231,16 @@ class SceneRenderer(private val device: GfxDevice) {
                 depthWrite = false
             )
         )
+        hudPipeline = device.createPipeline(
+            GfxPipelineDesc(
+                key = GfxPipelineKey.HUD,
+                vertexLayout = HUD_VERTEX_LAYOUT,
+                instanceLayout = null,
+                blend = GfxBlendMode.ALPHA,
+                depthTest = false,
+                depthWrite = false
+            )
+        )
         planetMesh = createPlanetMesh()
         flashMesh = createFlashMesh()
         fullscreenMesh = createFullscreenMesh()
@@ -312,6 +344,130 @@ class SceneRenderer(private val device: GfxDevice) {
         device.bindRenderTarget(null, fullVp, null)
         blitScreenEffectCopy(currentTarget.colorTexture)
         device.setCamera(viewProj)
+    }
+
+    /**
+     * Draws lightweight translucent ASCII HUD lines directly in screen space on the
+     * active framebuffer after all scene geometry and screen post-processing filters.
+     */
+    fun renderHudOverlay(hud: HudOverlayState) {
+        if (!hud.visible || hud.lines.isEmpty()) return
+        val fontTex = assets.hudFontTexture ?: return
+        val cols = max(1, assets.hudFontCols)
+        val rows = max(1, assets.hudFontRows)
+
+        val fontH = if (hud.baseFontHeightPx > 1f) {
+            hud.baseFontHeightPx
+        } else {
+            (viewportHeight * 0.028f).coerceIn(22f, 40f)
+        }
+        val marginX = if (hud.marginLeftPx > 0f) hud.marginLeftPx else (fontH * 0.65f)
+        var cursorY = if (hud.marginTopPx > 0f) hud.marginTopPx else (fontH * 0.5f)
+        val shadowOffset = (fontH * 0.065f).coerceIn(1.2f, 2.8f)
+
+        hudVertices.clear()
+        hudIndices.clear()
+
+        val uInset = 0.4f / max(1, fontTex.width)
+        val vInset = 0.4f / max(1, fontTex.height)
+
+        for (line in hud.lines) {
+            if (line.text.isEmpty()) {
+                cursorY += fontH * line.scale * 1.18f
+                continue
+            }
+            val charH = fontH * line.scale
+            val charW = charH * assets.hudCharAspect
+            val stepX = charW * 0.88f
+
+            val a = ((line.colorArgb ushr 24) and 0xFF) / 255f
+            val r = ((line.colorArgb shr 16) and 0xFF) / 255f
+            val g = ((line.colorArgb shr 8) and 0xFF) / 255f
+            val b = (line.colorArgb and 0xFF) / 255f
+            val shadowAlpha = (a * 0.78f).coerceIn(0f, 1f)
+
+            for (pass in 0..1) {
+                val ox = if (pass == 0) shadowOffset else 0f
+                val oy = if (pass == 0) shadowOffset else 0f
+                val pr = if (pass == 0) 0.02f else r
+                val pg = if (pass == 0) 0.03f else g
+                val pb = if (pass == 0) 0.05f else b
+                val pa = if (pass == 0) shadowAlpha else a
+
+                var x = marginX + ox
+                val y = cursorY + oy
+                for (i in line.text.indices) {
+                    val code = line.text[i].code
+                    if (code == 32) {
+                        x += stepX
+                        continue
+                    }
+                    val glyph = if (code in 33..126) code - 32 else ('?'.code - 32)
+                    val col = glyph % cols
+                    val row = glyph / cols
+                    if (row >= rows) {
+                        x += stepX
+                        continue
+                    }
+                    val u0 = col.toFloat() / cols + uInset
+                    val u1 = (col + 1).toFloat() / cols - uInset
+                    val v0 = row.toFloat() / rows + vInset
+                    val v1 = (row + 1).toFloat() / rows - vInset
+
+                    val base = hudVertices.size / 8
+                    appendHudVertex(x, y, u0, v0, pr, pg, pb, pa)
+                    appendHudVertex(x + charW, y, u1, v0, pr, pg, pb, pa)
+                    appendHudVertex(x + charW, y + charH, u1, v1, pr, pg, pb, pa)
+                    appendHudVertex(x, y + charH, u0, v1, pr, pg, pb, pa)
+                    hudIndices.add(base); hudIndices.add(base + 1); hudIndices.add(base + 2)
+                    hudIndices.add(base); hudIndices.add(base + 2); hudIndices.add(base + 3)
+                    x += stepX
+                }
+            }
+            cursorY += charH * 1.24f
+        }
+
+        if (hudIndices.size == 0 || hudVertices.size == 0) return
+        val neededVertBytes = hudVertices.size * 4
+        val neededIdxBytes = hudIndices.size * 4
+        if (hudVertexBuffer == null || neededVertBytes > hudVertexBufCapacityBytes) {
+            val alloc = neededVertBytes.coerceAtLeast(32768)
+            hudVertexBuffer = device.createBuffer(
+                GfxBufferDesc(GfxBufferKind.VERTEX, GfxBufferUsage.DYNAMIC, alloc)
+            )
+            hudVertexBufCapacityBytes = alloc
+        }
+        if (hudIndexBuffer == null || neededIdxBytes > hudIndexBufCapacityBytes) {
+            val alloc = neededIdxBytes.coerceAtLeast(16384)
+            hudIndexBuffer = device.createBuffer(
+                GfxBufferDesc(GfxBufferKind.INDEX, GfxBufferUsage.DYNAMIC, alloc)
+            )
+            hudIndexBufCapacityBytes = alloc
+        }
+
+        device.updateBuffer(hudVertexBuffer!!, hudVertices.data, hudVertices.size)
+        device.updateIndexBuffer(hudIndexBuffer!!, hudIndices.data, hudIndices.size)
+        device.bindPipeline(hudPipeline)
+        device.setUniform2f("uScreenSize", viewportWidth.toFloat(), viewportHeight.toFloat())
+        device.setUniformTexture("uFontTex", fontTex, 0)
+        device.bindVertexBuffer(hudVertexBuffer!!)
+        device.bindIndexBuffer(hudIndexBuffer!!)
+        device.drawIndexed(hudIndices.size, 1)
+    }
+
+    private fun appendHudVertex(
+        x: Float,
+        y: Float,
+        u: Float,
+        v: Float,
+        r: Float,
+        g: Float,
+        b: Float,
+        a: Float
+    ) {
+        hudVertices.add(x); hudVertices.add(y)
+        hudVertices.add(u); hudVertices.add(v)
+        hudVertices.add(r); hudVertices.add(g); hudVertices.add(b); hudVertices.add(a)
     }
 
     private fun argbToClear(argb: Int): GfxClearColor = GfxClearColor(
@@ -1916,6 +2072,14 @@ class SceneRenderer(private val device: GfxDevice) {
             20, listOf(
                 GfxVertexAttribute(0, 3, 0),
                 GfxVertexAttribute(1, 2, 12)
+            )
+        )
+
+        val HUD_VERTEX_LAYOUT = GfxVertexLayout(
+            32, listOf(
+                GfxVertexAttribute(0, 2, 0),
+                GfxVertexAttribute(1, 2, 8),
+                GfxVertexAttribute(2, 4, 16)
             )
         )
     }

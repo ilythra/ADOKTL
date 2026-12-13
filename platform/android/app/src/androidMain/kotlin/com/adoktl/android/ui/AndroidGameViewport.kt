@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -44,7 +43,6 @@ import com.adoktl.settings.AppSettings
 import com.adoktl.ui.LevelLoadingDialog
 import com.adoktl.ui.TexturePromptChoice
 import com.adoktl.ui.TimelinePanel
-import com.adoktl.ui.TopViewportHud
 import com.adoktl.ui.i18n.LocalStrings
 import kotlin.math.abs
 
@@ -108,17 +106,6 @@ fun AndroidGameViewport(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
     ) {
-        if (!isFullscreen) {
-            TopViewportHud(
-                hud = hudState,
-                ready = session.ready,
-                showDetailedStats = appSettings.showStats,
-                onResetCamera = { session.resetPreviewCamera() },
-                showPreviewHint = false
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        }
-
         Box(
             modifier = Modifier
                 .weight(1f)
