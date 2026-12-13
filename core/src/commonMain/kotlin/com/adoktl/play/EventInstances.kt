@@ -196,11 +196,17 @@ fun easeNameOf(raw: Any?): String = when (raw) {
     else -> "Linear"
 }
 
-fun parseFloatPair(raw: Any?, defX: Float = 0f, defY: Float = 0f): Pair<Float, Float> {
-    val list = raw as? List<*> ?: return defX to defY
-    val x = (list.getOrNull(0) as? Number)?.toFloat() ?: defX
-    val y = (list.getOrNull(1) as? Number)?.toFloat() ?: defY
-    return x to y
+private fun parseFloatElement(raw: Any?, fallback: Float): Float = when (raw) {
+    is Number -> raw.toFloat()
+    is String -> raw.trim().toFloatOrNull() ?: fallback
+    else -> fallback
+}
+
+fun parseFloatPair(raw: Any?, defX: Float = 0f, defY: Float = 0f): Pair<Float, Float> = when (raw) {
+    is Number -> raw.toFloat().let { it to it }
+    is String -> raw.trim().toFloatOrNull()?.let { it to it } ?: (defX to defY)
+    is List<*> -> parseFloatElement(raw.getOrNull(0), defX) to parseFloatElement(raw.getOrNull(1), defY)
+    else -> defX to defY
 }
 
 fun isEventFieldSet(event: Map<String, Any?>, key: String): Boolean =

@@ -1,6 +1,6 @@
 package com.adoktl.platform.desktop.audio
 
-import com.adoktl.platform.desktop.session.resolvePlaybackElapsed
+import com.adoktl.play.resolvePlaybackElapsed
 import kotlin.math.roundToLong
 import kotlin.test.Test
 import kotlin.test.assertEquals

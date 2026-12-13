@@ -29,7 +29,8 @@ data class TileRenderInfo(
     val texSeed: Float = 0f,
     val iconType: Int = 0,
     val iconAngle: Float = 0f,
-    val iconScale: Float = 1f
+    val iconScale: Float = 1f,
+    val iconOutline: Boolean = false
 )
 
 data class CameraRenderInfo(
@@ -200,6 +201,17 @@ class LevelPlayer(val level: LevelData) {
     )
 
     private val multiPlanetEvents: List<MultiPlanetEventInfo> = buildMultiPlanetEvents()
+    private val doubleTapFloors: Set<Int> = buildDoubleTapFloors()
+
+    private fun buildDoubleTapFloors(): Set<Int> {
+        val result = HashSet<Int>()
+        for (action in level.actions) {
+            if (action.eventType != "Multitap" || !isEventActive(action.rawData)) continue
+            val taps = (action.rawData["taps"] as? Number)?.toInt() ?: 0
+            if (taps == 2) result.add(action.floor)
+        }
+        return result
+    }
 
     private fun buildMultiPlanetEvents(): List<MultiPlanetEventInfo> {
         if (chart.count == 0) return emptyList()
@@ -810,12 +822,30 @@ class LevelPlayer(val level: LevelData) {
                 ?: (chart.positionTrack.rotation.getOrElse(i) { 0.0 } * PI / 180.0)
             val opacity = (anim?.opacity ?: chart.positionTrack.opacity.getOrElse(i) { 1.0 })
             val renderedColor = colorManager.getColor(i, vt)
-            val icon = tileIcons.getOrElse(i) { FloorIconResolver.FloorIcon(0, 0.0, 1f) }
-            val style = renderedColor.style.ifBlank { "Standard" }
+            val icon = tileIcons.getOrElse(i) { FloorIconResolver.FloorIcon(0, 0.0, 1f, false) }
+            val rawStyle = renderedColor.style.ifBlank { "Standard" }
+            val style = if (rawStyle == "Neon" && i in doubleTapFloors) "Neon2" else rawStyle
             val texSeed = if (style == "Standard") {
                 val h = kotlin.math.sin(i * 12.9898) * 43758.5453
                 1f + (h - kotlin.math.floor(h)).toFloat() * 10f
             } else 0f
+            var finalIconType = icon.type
+            var finalOutline = icon.outline
+            if (FloorIconResolver.isSpeedIcon(finalIconType)) {
+                val passed = i <= tileIndex && (state != PlayState.IDLE || timeInLevel > 0.01)
+                if (passed) {
+                    finalIconType = FloorIconResolver.toGraySpeedIcon(finalIconType)
+                    finalOutline = false
+                } else {
+                    val bpm = chart.tileBPM.getOrElse(i) { level.settings.bpm }.coerceAtLeast(1e-3)
+                    val beat = (60.0 / bpm) / pitch
+                    val period = beat * 2.0
+                    val phase = ((vt % period) + period) % period
+                    if (phase < beat) {
+                        finalIconType = FloorIconResolver.toSpeedBeat2(finalIconType)
+                    }
+                }
+            }
             tiles.add(
                 TileRenderInfo(
                     index = i,
@@ -833,9 +863,10 @@ class LevelPlayer(val level: LevelData) {
                     trackStyle = style,
                     layerZ = 0f,
                     texSeed = texSeed,
-                    iconType = icon.type,
+                    iconType = finalIconType,
                     iconAngle = icon.angleRad.toFloat(),
-                    iconScale = icon.scale
+                    iconScale = icon.scale,
+                    iconOutline = finalOutline
                 )
             )
         }

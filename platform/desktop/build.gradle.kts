@@ -30,6 +30,7 @@ kotlin {
                 implementation(libs.lwjgl.stb)
                 implementation(libs.lwjgl.awt)
                 implementation(libs.lwjgl.nfd)
+                implementation(libs.tukaani.xz)
                 implementation("org.lwjgl:lwjgl:${libs.versions.lwjgl.get()}:natives-windows")
                 implementation("org.lwjgl:lwjgl-glfw:${libs.versions.lwjgl.get()}:natives-windows")
                 implementation("org.lwjgl:lwjgl-opengl:${libs.versions.lwjgl.get()}:natives-windows")

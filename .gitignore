@@ -5,3 +5,9 @@ local.properties
 .idea
 *.iml
 build/
+.keystore/
+*.jks
+*.keystore
+*.p12
+*.b64
+keystore.properties

@@ -793,4 +793,235 @@ class EffectsAndDecorationsTest {
         val decosEnd = sEnd.backDecorations + sEnd.frontDecorations
         assertTrue(decosEnd.none { it.depth == 0 }, "Floor faded to trackColor=ffffff00 must disappear")
     }
+
+    @Test
+    fun decorationParallaxDefaultsGlobalPlacementAndOverlappingLastPositionTween() {
+        val json = """
+            {
+              "settings": {
+                "bpm": 120,
+                "rotation": 0,
+                "countdownTicks": 0,
+                "separateCountdownTime": false,
+                "pitch": 100,
+                "bgImage": "sky.png",
+                "relativeTo": "Global",
+                "position": [10, 4]
+              },
+              "angleData": [0, 0, 0, 0, 0, 0],
+              "decorations": [
+                {
+                  "floor": 4,
+                  "eventType": "AddDecoration",
+                  "decorationImage": "layer.png",
+                  "position": [2, 0],
+                  "parallax": [50, 50],
+                  "parallaxOffset": [1, 0],
+                  "depth": 2,
+                  "tag": "pLayer"
+                },
+                {
+                  "floor": 0,
+                  "eventType": "AddDecoration",
+                  "decorationImage": "move.png",
+                  "position": [0, 0],
+                  "relativeTo": "Global",
+                  "depth": 1,
+                  "tag": "mover"
+                }
+              ],
+              "actions": [
+                {
+                  "floor": 1,
+                  "eventType": "MoveDecorations",
+                  "duration": 2,
+                  "tag": "mover",
+                  "positionOffset": [8, 0],
+                  "ease": "Linear"
+                },
+                {
+                  "floor": 2,
+                  "eventType": "MoveDecorations",
+                  "duration": 1,
+                  "tag": "mover",
+                  "relativeTo": "LastPosition",
+                  "positionOffset": [2, 0],
+                  "ease": "Linear"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val level = LevelParser.parse(json)
+        val player = LevelPlayer(level)
+        val snap0 = player.snapshot(0.0, viewportAspect = 16.0 / 9.0)
+
+        // Omitted settings.parallax must default to [100, 100] -> (1f, 1f)
+        assertEquals(1f, snap0.screen.background.parallaxX, 1e-4f)
+        assertEquals(1f, snap0.screen.background.parallaxY, 1e-4f)
+
+        // Omitted relativeTo on floor 4 AddDecoration must default to Global (p0 = (2, 0), NOT tile[4] + (2, 0))
+        // px = (cam.x - 2) * 0.5 + 2 + 1 = (10 - 2) * 0.5 + 2 + 1 = 7.0
+        // py = (cam.y - 0) * 0.5 + 0 = 4 * 0.5 = 2.0
+        val layer0 = snap0.backDecorations.single { it.depth == 2 }
+        assertEquals(7.0, layer0.x, 1e-3, "Omitted relativeTo must default to Global for parallax origin")
+        assertEquals(2.0, layer0.y, 1e-3)
+
+        // Overlapping LastPosition at floor 2 (0.5s into a 1.0s move to 8.0) starts from 4.0 and moves by +2.0 -> 6.0
+        player.seekToLevelTime(player.chart.tileStartTimes[3] + 0.5)
+        val snapEnd = player.snapshot(0.0, viewportAspect = 16.0 / 9.0)
+        val moved = snapEnd.backDecorations.single { it.depth == 1 }
+        assertEquals(6.0, moved.x, 1e-3, "Overlapping LastPosition MoveDecorations must add offset to live tween value (4 + 2 = 6)")
+    }
+
+    @Test
+    fun moveDecorationsOmittedRelativeUsesStartPosSupportsScalarVectorsAndLegacyDepthParallax() {
+        val json = """
+            {
+              "settings": {
+                "version": 10,
+                "bpm": 120,
+                "rotation": 0,
+                "countdownTicks": 0,
+                "separateCountdownTime": false,
+                "pitch": 100,
+                "relativeTo": "Global",
+                "position": [6, 0]
+              },
+              "angleData": [0, 0, 0, 0, 0],
+              "decorations": [
+                {
+                  "floor": 0,
+                  "eventType": "AddDecoration",
+                  "decorationImage": "plain.png",
+                  "position": [1, 0],
+                  "relativeTo": "Global",
+                  "parallax": [0, 0],
+                  "scale": 125,
+                  "depth": 2,
+                  "tag": "plain"
+                },
+                {
+                  "floor": 0,
+                  "eventType": "AddDecoration",
+                  "decText": "legacy.png",
+                  "position": [0, 0],
+                  "relativeTo": "Global",
+                  "depth": 50,
+                  "tag": "legacy"
+                }
+              ],
+              "actions": [
+                {
+                  "floor": 1,
+                  "eventType": "MoveDecorations",
+                  "duration": 0,
+                  "tag": "plain",
+                  "positionOffset": [2, 0]
+                },
+                {
+                  "floor": 2,
+                  "eventType": "MoveDecorations",
+                  "tag": "plain",
+                  "positionOffset": [3, 0],
+                  "scale": 150,
+                  "ease": "Linear"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val level = LevelParser.parse(json)
+        val player = LevelPlayer(level)
+        assertEquals(listOf("plain.png", "legacy.png"), player.requiredImages)
+
+        val t2 = player.chart.tileStartTimes[2]
+        // At t2 (start of second MoveDecorations with omitted duration -> defaults to 1 beat = 0.5s):
+        // First MoveDecorations moved plain from startPos (1, 0) + 2 = 3.0; scalar scale 125 -> 1.25.
+        player.seekToLevelTime(t2)
+        val snapT2 = player.snapshot(0.0, viewportAspect = 16.0 / 9.0)
+        val plainStart = snapT2.backDecorations.single { it.depth == 2 }
+        assertEquals(3.0, plainStart.x, 1e-3)
+        assertEquals(1.25, plainStart.scaleX, 1e-3)
+        assertEquals(1.25, plainStart.scaleY, 1e-3)
+
+        // Legacy version < 12 with omitted parallax uses depth=50 -> 50% parallax: (cam.x=6 - 0) * 0.5 = 3.0
+        val legacyItem = snapT2.backDecorations.single { it.depth == 50 }
+        assertEquals(3.0, legacyItem.x, 1e-3)
+
+        // Midway through 1-beat omitted-duration MoveDecorations (t2 + 0.25s):
+        // Omitted relativeTo in MoveDecorations targets startPos (1.0) + 3.0 = 4.0 (not 3.0 + 3.0 = 6.0!),
+        // so midpoint between 3.0 and 4.0 is 3.5; scale mid between 1.25 and 1.50 is 1.375.
+        player.seekToLevelTime(t2 + 0.25)
+        val snapMid = player.snapshot(0.0, viewportAspect = 16.0 / 9.0)
+        val plainMid = snapMid.backDecorations.single { it.depth == 2 }
+        assertEquals(3.5, plainMid.x, 1e-3)
+        assertEquals(1.375, plainMid.scaleX, 1e-3)
+
+        // After 1-beat duration completes (t2 + 0.6s): rests at startPos (1.0) + 3.0 = 4.0 and scale 1.5
+        player.seekToLevelTime(t2 + 0.6)
+        val snapEnd = player.snapshot(0.0, viewportAspect = 16.0 / 9.0)
+        val plainEnd = snapEnd.backDecorations.single { it.depth == 2 }
+        assertEquals(4.0, plainEnd.x, 1e-3)
+        assertEquals(1.5, plainEnd.scaleX, 1e-3)
+        assertEquals(1.5, plainEnd.scaleY, 1e-3)
+    }
+
+    @Test
+    fun objectFloorSupportsTrackIconOutlinesGraySpeedIconBpmAndMidspinLengthAngle() {
+        val json = """
+            {
+              "settings": {
+                "bpm": 120,
+                "rotation": 0,
+                "countdownTicks": 0,
+                "separateCountdownTime": false,
+                "pitch": 100
+              },
+              "angleData": [0, 0, 0, 0],
+              "decorations": [
+                {
+                  "floor": 0,
+                  "eventType": "AddObject",
+                  "objectType": "Floor",
+                  "trackType": "Midspin",
+                  "trackIcon": "Snail",
+                  "trackIconOutlines": true,
+                  "trackGraySetSpeedIcon": false,
+                  "trackSetSpeedIconBpm": 60,
+                  "tag": "spdFloor"
+                }
+              ],
+              "actions": [
+                {
+                  "floor": 1,
+                  "eventType": "SetObject",
+                  "duration": 0,
+                  "tag": "spdFloor",
+                  "trackGraySetSpeedIcon": true,
+                  "trackIconOutlines": false
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val level = LevelParser.parse(json)
+        val player = LevelPlayer(level)
+
+        // At t = 0.0 (phase 0 < 1 beat at 60 BPM = 1.0s): animated Snail beat-2 (20), outlines enabled, midspin angle=-180
+        val snap0 = player.snapshot(0.0, viewportAspect = 16.0 / 9.0)
+        val fl0 = snap0.frontDecorations.single { it.kind == DecorationKind.Floor }.floorRender!!
+        assertEquals(-180.0, fl0.angle, 1e-4)
+        assertTrue(fl0.midspin)
+        assertEquals(20, fl0.iconType, "Active Snail object must animate to beat-2 frame during first half-period")
+        assertTrue(fl0.iconOutline, "trackIconOutlines=true must enable floor object icon outline")
+
+        // At t = 0.25s (< floor 1 = 0.5s): still active, mid-way through first beat -> same beat-2 frame
+        // Check t = 1.25s on a clean test or verify SetObject at floor 1 (0.5s):
+        player.seekToLevelTime(player.chart.tileStartTimes[1] + 0.1)
+        val snap1 = player.snapshot(0.0, viewportAspect = 16.0 / 9.0)
+        val fl1 = snap1.frontDecorations.single { it.kind == DecorationKind.Floor }.floorRender!!
+        assertEquals(24, fl1.iconType, "SetObject trackGraySetSpeedIcon=true must switch Snail (3) to GraySnail (24)")
+        assertEquals(false, fl1.iconOutline, "SetObject trackIconOutlines=false must disable floor object icon outline")
+    }
 }

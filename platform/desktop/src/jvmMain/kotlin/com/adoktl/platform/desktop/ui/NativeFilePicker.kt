@@ -59,10 +59,19 @@ object NativeFilePicker {
         }
         try {
             MemoryStack.stackPush().use { stack ->
-                val filters = NFDFilterItem.malloc(1, stack)
+                val filters = NFDFilterItem.malloc(4, stack)
                 filters.get(0)
-                    .name(stack.UTF8("ADOFAI Level"))
+                    .name(stack.UTF8("ADOFAI Charts & Packages (*.adofai, *.zip, *.ilytx)"))
+                    .spec(stack.UTF8("adofai,zip,ilytx"))
+                filters.get(1)
+                    .name(stack.UTF8("ADOFAI Chart (*.adofai)"))
                     .spec(stack.UTF8("adofai"))
+                filters.get(2)
+                    .name(stack.UTF8("ZIP Archive (*.zip)"))
+                    .spec(stack.UTF8("zip"))
+                filters.get(3)
+                    .name(stack.UTF8("ADOJAS Level (*.ilytx)"))
+                    .spec(stack.UTF8("ilytx"))
 
                 val outPath = stack.mallocPointer(1)
                 val defaultPathBuf = defaultDir
@@ -86,11 +95,11 @@ object NativeFilePicker {
     }
 
     private fun openWithAwtFallback(defaultDir: String?): File? {
-        val dialog = FileDialog(null as Frame?, "Select an ADOFAI Level", FileDialog.LOAD)
+        val dialog = FileDialog(null as Frame?, "Select ADOFAI Level (.adofai / .zip / .ilytx)", FileDialog.LOAD)
         if (!defaultDir.isNullOrBlank() && File(defaultDir).isDirectory) {
             dialog.directory = defaultDir
         }
-        dialog.file = "*.adofai"
+        dialog.file = "*.adofai;*.zip;*.ilytx"
         dialog.isVisible = true
         val fileName = dialog.file ?: return null
         val dir = dialog.directory ?: return File(fileName)

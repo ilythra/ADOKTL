@@ -618,7 +618,11 @@ class SceneRenderer(private val device: GfxDevice) {
                 if (!hasTile && !hasGlow) continue
                 if (hasTile) {
                     val qAngle = (fl.angle * 2.0).roundToInt()
-                    val key = "${qAngle}_${fl.midspin}_${fl.style}"
+                    val key = when {
+                        fl.style == "Gems" -> "Gems"
+                        fl.midspin -> "midspin_${fl.style}"
+                        else -> "${qAngle}_false_${fl.style}"
+                    }
                     if (pendingFloorBatch != null && pendingFloorBatch!!.key != key) {
                         flushPendingFloorBatch()
                     }
@@ -778,26 +782,50 @@ class SceneRenderer(private val device: GfxDevice) {
                 texSeed = texSeed,
                 iconType = fl.iconType,
                 iconAngle = fl.iconAngle,
-                iconScale = fl.iconScale
+                iconScale = fl.iconScale,
+                iconOutline = fl.iconOutline
             )
         )
     }
 
-    private fun flushFloorBatch(batch: TileBatch) {
-        if (batch.count <= 0) return
-        device.setCamera(viewProj)
-        device.bindPipeline(objectTilePipeline)
+    private fun bindSharedTileUniforms() {
         assets.tileTexture?.let {
             device.setUniformTexture("uTileTexture", it, 0)
-            device.setUniform1f("uTexScale", 0.3f)
+            device.setUniform1f("uTexScale", 1f / 6.5f)
             device.setUniform1f("uTextureEnabled", 1f)
         } ?: device.setUniform1f("uTextureEnabled", 0f)
         assets.iconAtlas?.let {
             device.setUniformTexture("uIconAtlas", it, 1)
             device.setUniform1f("uIconAtlasCols", assets.iconAtlasCols.toFloat())
+            device.setUniform1f("uIconAtlasRows", assets.iconAtlasRows.toFloat().coerceAtLeast(1f))
             device.setUniform1f("uIconSize", assets.iconSize)
         } ?: device.setUniform1f("uIconSize", 0f)
-        val edgeDef = TRACK_STYLE_EDGE[batch.trackStyle]
+        assets.perlinTexture?.let {
+            device.setUniformTexture("uPerlinTexture", it, 3)
+            device.setUniform1f("uPerlinScale", 1f / 0.24f)
+            device.setUniform1f("uPerlinStrength", 1.12f)
+        }
+        assets.iconOutlineAtlas?.let {
+            device.setUniformTexture("uIconOutlineAtlas", it, 4)
+            device.setUniform1f("uIconOutlineEnabled", 1f)
+        } ?: device.setUniform1f("uIconOutlineEnabled", 0f)
+        assets.gemTexture?.let {
+            device.setUniformTexture("uGemTexture", it, 5)
+        }
+    }
+
+    private fun bindBatchStyleUniforms(trackStyle: String) {
+        val isGem = trackStyle == "Gems" && assets.gemTexture != null
+        device.setUniform1f("uGemEnabled", if (isGem) 1f else 0f)
+        val usePerlin = trackStyle == "Standard" && assets.perlinTexture != null
+        device.setUniform1f("uPerlinEnabled", if (usePerlin) 1f else 0f)
+        if (isGem) {
+            device.setUniform1f("uEdgeGradient", 0f)
+            device.setUniform1f("uEdgeTune", 1f)
+            device.setUniform1f("uEdgeBaseBorder", 0f)
+            return
+        }
+        val edgeDef = TRACK_STYLE_EDGE[trackStyle]
         val edgeTex = edgeDef?.let { assets.trackEdgeTextures[it.strip] }
         if (edgeDef != null && edgeTex != null) {
             device.setUniformTexture("uTrackEdge", edgeTex, 2)
@@ -809,6 +837,14 @@ class SceneRenderer(private val device: GfxDevice) {
             device.setUniform1f("uEdgeTune", 1f)
             device.setUniform1f("uEdgeBaseBorder", 0f)
         }
+    }
+
+    private fun flushFloorBatch(batch: TileBatch) {
+        if (batch.count <= 0) return
+        device.setCamera(viewProj)
+        device.bindPipeline(objectTilePipeline)
+        bindSharedTileUniforms()
+        bindBatchStyleUniforms(batch.trackStyle)
         batch.upload(device)
         device.bindVertexBuffer(batch.vertexBuffer)
         device.bindIndexBuffer(batch.indexBuffer)
@@ -817,6 +853,45 @@ class SceneRenderer(private val device: GfxDevice) {
     }
 
     private fun drawPlanetDecoration(item: DecorationRenderItem, timeInLevel: Double) {
+        val sx = (0.44 * item.scaleX).toFloat()
+        val sy = (0.44 * item.scaleY).toFloat()
+        if (abs(sx) < 1e-6f || abs(sy) < 1e-6f) return
+
+        // Draw additive PlanetGlow underneath the planet body, matching ADOFAI / ADOUAC Decoration.shader.
+        val glowTex = assets.floorGlowTexture
+        if (glowTex != null) {
+            var gr = item.r
+            var gg = item.g
+            var gb = item.b
+            var ga = 0.4f * item.a
+            when (item.planetLook) {
+                DecorationPlanetLook.DefaultRed -> { gr = 1f; gg = 0f; gb = 0f; ga = 0.4f }
+                DecorationPlanetLook.DefaultBlue -> { gr = 0f; gg = 0f; gb = 1f; ga = 0.4f }
+                DecorationPlanetLook.Gold -> { gr = 1f; gg = 0.90227073f; gb = 0.0039215684f; ga = 0.5019608f }
+                DecorationPlanetLook.Overseer -> { gr = 0f; gg = 1f; gb = 0.99020815f; ga = 0.4f }
+                DecorationPlanetLook.Custom -> Unit
+            }
+            if (ga > 0.002f) {
+                val glowScale = 1.98 / 0.7
+                drawTexturedQuad(
+                    pipeline = decoPremulPipeline,
+                    texture = glowTex,
+                    x = item.x,
+                    y = item.y,
+                    angleDeg = item.angleDeg,
+                    width = 0.44 * glowScale * item.scaleX,
+                    height = 0.44 * glowScale * item.scaleY,
+                    tileRepeatX = 1f,
+                    tileRepeatY = 1f,
+                    r = gr,
+                    g = gg,
+                    b = gb,
+                    a = ga,
+                    blendMode = 2f
+                )
+            }
+        }
+
         val usePresetTint = item.planetLook == DecorationPlanetLook.Overseer || item.planetLook == DecorationPlanetLook.Custom
         val texture = when (item.planetLook) {
             DecorationPlanetLook.DefaultRed -> assets.planetTextures[0]
@@ -825,8 +900,6 @@ class SceneRenderer(private val device: GfxDevice) {
             DecorationPlanetLook.Overseer, DecorationPlanetLook.Custom -> assets.planetTextures[-1]
         }
         val frame = ((kotlin.math.floor(timeInLevel * 12.0).toInt() % 11) + 11) % 11
-        val sx = (0.44 * item.scaleX).toFloat()
-        val sy = (0.44 * item.scaleY).toFloat()
         Mat4.trs(item.x.toFloat(), item.y.toFloat(), (item.angleDeg * PI / 180.0).toFloat(), sx, sy, 0f, tmpMat)
         tmpMat.copyInto(planetInstances, 0)
         if (texture != null && !usePresetTint) {
@@ -1185,31 +1258,11 @@ class SceneRenderer(private val device: GfxDevice) {
         }
 
         device.bindPipeline(tilePipeline)
-        assets.tileTexture?.let {
-            device.setUniformTexture("uTileTexture", it, 0)
-            device.setUniform1f("uTexScale", 0.3f)
-            device.setUniform1f("uTextureEnabled", 1f)
-        } ?: device.setUniform1f("uTextureEnabled", 0f)
-        assets.iconAtlas?.let {
-            device.setUniformTexture("uIconAtlas", it, 1)
-            device.setUniform1f("uIconAtlasCols", assets.iconAtlasCols.toFloat())
-            device.setUniform1f("uIconSize", assets.iconSize)
-        } ?: device.setUniform1f("uIconSize", 0f)
+        bindSharedTileUniforms()
         val ordered = tileBatches.values.sortedByDescending { it.firstTileIndex }
         for (batch in ordered) {
             if (batch.count == 0) continue
-            val edgeDef = TRACK_STYLE_EDGE[batch.trackStyle]
-            val edgeTex = edgeDef?.let { assets.trackEdgeTextures[it.strip] }
-            if (edgeDef != null && edgeTex != null) {
-                device.setUniformTexture("uTrackEdge", edgeTex, 2)
-                device.setUniform1f("uEdgeGradient", 1f)
-                device.setUniform1f("uEdgeTune", edgeDef.tune)
-                device.setUniform1f("uEdgeBaseBorder", if (edgeDef.baseBorder) 1f else 0f)
-            } else {
-                device.setUniform1f("uEdgeGradient", 0f)
-                device.setUniform1f("uEdgeTune", 1f)
-                device.setUniform1f("uEdgeBaseBorder", 0f)
-            }
+            bindBatchStyleUniforms(batch.trackStyle)
             batch.upload(device)
             device.bindVertexBuffer(batch.vertexBuffer)
             device.bindIndexBuffer(batch.indexBuffer)
@@ -1618,6 +1671,7 @@ class SceneRenderer(private val device: GfxDevice) {
     }
 
     private fun shapeKey(tile: TileRenderInfo): String {
+        if (tile.trackStyle == "Gems") return "Gems"
         fun q(v: Double): Int = (v * 1000.0).roundToInt()
         return "${q(tile.prevAngle)}_${q(tile.angle)}_${tile.midspin}_${tile.trackStyle}"
     }
@@ -1756,7 +1810,7 @@ class SceneRenderer(private val device: GfxDevice) {
             data[o++] = (tile.bgColor and 0xFF) / 255f
             data[o++] = tile.opacity.toFloat()
             data[o++] = tile.texSeed
-            data[o++] = tile.iconType.toFloat()
+            data[o++] = if (tile.iconType > 0 && tile.iconOutline) (tile.iconType + 100).toFloat() else tile.iconType.toFloat()
             data[o++] = tile.iconAngle
             data[o] = tile.iconScale
             count++
@@ -1792,7 +1846,9 @@ class SceneRenderer(private val device: GfxDevice) {
 
     companion object {
         private val TRACK_STYLE_EDGE = mapOf(
+            "Standard" to EdgeDef("standard", 1.23f, false),
             "Neon" to EdgeDef("neon", 1f, true),
+            "Neon2" to EdgeDef("neon2", 1f, true),
             "NeonLight" to EdgeDef("neonLight", 1f, true),
             "Basic" to EdgeDef("basic", 1f, false),
             "Minimal" to EdgeDef("minimal", 1f, false)

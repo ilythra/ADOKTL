@@ -22,8 +22,10 @@ kotlin {
                 implementation(libs.androidx.core.ktx)
                 implementation(libs.kotlin.coroutines.android)
                 implementation(libs.compose.material3)
+                implementation(libs.compose.material.icons)
                 implementation(libs.compose.ui)
                 implementation(libs.compose.foundation)
+                implementation(libs.tukaani.xz)
             }
         }
     }
@@ -33,12 +35,66 @@ android {
     namespace = "com.adoktl.android"
     compileSdk = 35
 
+    val envVersionName = (System.getenv("ADOKTL_VERSION_NAME")
+        ?: (project.findProperty("adoktl.versionName") as String?))
+        ?.trim()
+        ?.removePrefix("v")
+        ?.takeIf { it.isNotBlank() }
+        ?: "1.0.0"
+    val envVersionCode = (System.getenv("ADOKTL_VERSION_CODE")
+        ?: (project.findProperty("adoktl.versionCode") as String?))
+        ?.toIntOrNull()
+        ?.coerceAtLeast(1)
+        ?: 1
+
+    val keystorePath = (System.getenv("ANDROID_KEYSTORE_PATH")
+        ?: (project.findProperty("ANDROID_KEYSTORE_PATH") as String?))
+        ?.takeIf { it.isNotBlank() }
+    val keystorePassword = (System.getenv("ANDROID_KEYSTORE_PASSWORD")
+        ?: (project.findProperty("ANDROID_KEYSTORE_PASSWORD") as String?))
+        ?.takeIf { it.isNotBlank() }
+    val keyAliasName = (System.getenv("ANDROID_KEY_ALIAS")
+        ?: (project.findProperty("ANDROID_KEY_ALIAS") as String?))
+        ?.takeIf { it.isNotBlank() }
+    val keyPasswordValue = (System.getenv("ANDROID_KEY_PASSWORD")
+        ?: (project.findProperty("ANDROID_KEY_PASSWORD") as String?))
+        ?.takeIf { it.isNotBlank() }
+
+    val hasReleaseSigning = keystorePath != null &&
+        file(keystorePath).isFile &&
+        keystorePassword != null &&
+        keyAliasName != null &&
+        keyPasswordValue != null
+
     defaultConfig {
         applicationId = "com.adoktl.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = envVersionCode
+        versionName = envVersionName
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(keystorePath!!)
+                storePassword = keystorePassword
+                keyAlias = keyAliasName
+                keyPassword = keyPasswordValue
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
     }
 
     compileOptions {
@@ -48,6 +104,12 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    sourceSets {
+        getByName("main") {
+            assets.srcDirs("../../desktop/src/jvmMain/resources")
+        }
     }
 
     packaging {
@@ -63,18 +125,21 @@ tasks.register<Copy>("packageReleaseXapk") {
 
     dependsOn("assembleRelease")
 
-    val appVersionName = "1.0.0"
-    val appVersionCode = 1
+    val appVersionName = android.defaultConfig.versionName ?: "1.0.0"
+    val appVersionCode = android.defaultConfig.versionCode ?: 1
     val buildDir = layout.buildDirectory.get().asFile
-    val apkFile = file("${buildDir}/outputs/apk/release/release/${project.name}-release.apk")
+    val releaseApkDir = file("${buildDir}/outputs/apk/release")
     val outDir = file("${buildDir}/outputs/xapk")
 
-    inputs.file(apkFile)
     outputs.dir(outDir)
 
     from(outDir) { exclude("*.apk", "manifest.json") }
 
-    from(apkFile) { rename { "app.apk" } }
+    from(releaseApkDir) {
+        include("*.apk")
+        exclude("*-unsigned.apk")
+        rename { "app.apk" }
+    }
 
     doFirst {
         val manifest = """
@@ -94,6 +159,10 @@ tasks.register<Copy>("packageReleaseXapk") {
     }
 
     doLast {
+        val apkFile = releaseApkDir.listFiles()
+            ?.firstOrNull { it.extension == "apk" && !it.name.endsWith("-unsigned.apk") }
+            ?: releaseApkDir.listFiles()?.firstOrNull { it.extension == "apk" }
+            ?: error("No release APK found in $releaseApkDir")
         val xapkFile = file("${outDir}/${project.name}-${appVersionName}.xapk")
         val manifestBytes = file("${outDir}/manifest.json").readBytes()
         val apkBytes = apkFile.readBytes()

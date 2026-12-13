@@ -45,15 +45,16 @@ object TileMeshGenerator {
             adjustedLength = TILE_WIDTH * 3.2 / 2.75
         }
 
-        val expandedWidth = style == "Basic" || style == "Neon" || style == "NeonLight" || style == "Minimal"
-        val expandedLength = style == "Basic" || style == "Neon" || style == "NeonLight"
+        val expandedWidth = style == "Basic" || style == "Neon" || style == "Neon2" || style == "NeonLight" || style == "Minimal"
+        val expandedLength = style == "Basic" || style == "Neon" || style == "Neon2" || style == "NeonLight"
         val styleWidth = TILE_WIDTH + if (expandedWidth) 0.025 else 0.0
         val styleLength = adjustedLength + if (expandedLength) 0.02 else 0.0
 
         if (is999) return createMidSpinMesh(previousAngle, styleWidth, styleLength, OUTLINE)
         if (style == "Gems") return createGemsMesh(styleWidth, OUTLINE)
 
-        return createStandardMesh(previousAngle, currentAngle, styleLength, styleWidth, OUTLINE)
+        val innerInset = if (style == "Basic") OUTLINE * 3.5 else OUTLINE * 2.0
+        return createStandardMesh(previousAngle, currentAngle, styleLength, styleWidth, OUTLINE, innerInset)
     }
 
     fun generateTileMesh(
@@ -70,7 +71,8 @@ object TileMeshGenerator {
         endAngle: Double,
         length: Double,
         width: Double,
-        outline: Double
+        outline: Double,
+        innerInset: Double = outline * 2.0
     ): MeshData {
         val vertices = ArrayList<Float>()
         val indices = ArrayList<Int>()
@@ -82,10 +84,10 @@ object TileMeshGenerator {
         val outerPoints = calculatePoints(startAngle, endAngle, outerWidth, outerLength, 0.0)
         polygonToMeshCentered(outerPoints, BLACK, vertices, indices, colors, uvs, 0f, 1f)
 
-        val innerWidth = width - outline
-        val innerLength = length - outline
+        val innerWidth = width + outline - innerInset
+        val innerLength = length + outline - innerInset
         val innerPoints = calculatePoints(startAngle, endAngle, innerWidth, innerLength, 0.0)
-        val vInner = ((2.0 * (2.0 * outline)) / max(width + outline, 1e-3)).coerceIn(0.0, 0.5).toFloat()
+        val vInner = ((2.0 * innerInset) / max(outerWidth, 1e-3)).coerceIn(0.0, 0.5).toFloat()
         polygonToMeshCentered(innerPoints, WHITE, vertices, indices, colors, uvs, vInner, 1f)
 
         return MeshData(
@@ -188,72 +190,23 @@ object TileMeshGenerator {
     }
 
     private fun createGemsMesh(width: Double, outline: Double): MeshData {
-        val vertices = ArrayList<Float>()
-        val indices = ArrayList<Int>()
-        val colors = ArrayList<Float>()
-        val uvs = ArrayList<Float>()
-
-        val hexRadius = width
-        val hexOutlineRadius = hexRadius + outline
-        val hexInnerRadius = hexRadius - outline
-
-        val sides = 8
-        val step = PI * 2.0 / sides
-        val phase = PI / sides
-
-        fun addRing(radius: Double, color: Float): Int {
-            val start = vertices.size / 3
-            for (i in 0 until sides) {
-                val a = step * i + phase
-                vertices.add((cos(a) * radius).toFloat())
-                vertices.add((sin(a) * radius).toFloat())
-                vertices.add(0f)
-                colors.add(color)
-                colors.add(color)
-                colors.add(color)
-                uvs.add(0.5f)
-                uvs.add(1f)
-            }
-            return start
-        }
-
-        val outerStart = addRing(hexOutlineRadius, BLACK)
-        val blackInnerStart = addRing(hexRadius, BLACK)
-        val whiteInnerStart = addRing(hexInnerRadius, WHITE)
-
-        // Outer border ring.
-        for (i in 0 until sides) {
-            val next = (i + 1) % sides
-            indices.add(outerStart + i)
-            indices.add(blackInnerStart + i)
-            indices.add(blackInnerStart + next)
-            indices.add(outerStart + i)
-            indices.add(blackInnerStart + next)
-            indices.add(outerStart + next)
-        }
-        // Inner border ring.
-        for (i in 0 until sides) {
-            val next = (i + 1) % sides
-            indices.add(blackInnerStart + i)
-            indices.add(whiteInnerStart + i)
-            indices.add(whiteInnerStart + next)
-            indices.add(blackInnerStart + i)
-            indices.add(whiteInnerStart + next)
-            indices.add(blackInnerStart + next)
-        }
-        // White centre.
-        for (i in 1 until sides - 1) {
-            indices.add(whiteInnerStart)
-            indices.add(whiteInnerStart + i)
-            indices.add(whiteInnerStart + i + 1)
-        }
-
-        return MeshData(
-            vertices.toFloatArray(),
-            indices.toIntArray(),
-            colors.toFloatArray(),
-            uvs.toFloatArray()
+        // Textured sprite quad matching ADOUAC TrackShapes.SpriteMesh(), sized to match tile width + outline.
+        val half = (width + outline * 1.5).toFloat()
+        val vertices = floatArrayOf(
+            -half, -half, 0f,
+            half, -half, 0f,
+            half, half, 0f,
+            -half, half, 0f
         )
+        val indices = intArrayOf(0, 1, 2, 0, 2, 3)
+        val colors = FloatArray(12) { WHITE }
+        val uvs = floatArrayOf(
+            0f, 0f,
+            1f, 0f,
+            1f, 1f,
+            0f, 1f
+        )
+        return MeshData(vertices, indices, colors, uvs)
     }
 
     private fun polygonToMeshCentered(

@@ -1,5 +1,6 @@
 package com.adoktl.platform.desktop.audio
 
+import com.adoktl.audio.PcmMixer
 import com.adoktl.play.HitSoundEvent
 import com.adoktl.util.DebugLog
 import org.lwjgl.BufferUtils
@@ -288,64 +289,22 @@ class GameAudio {
         hitPcm: ByteArray?,
         hitFrames: Int
     ) {
-        var out = 0
-        for (i in 0 until chunkFrames) {
-            val g = startGlobalFrame + i
-            var l = 0f
-            var r = 0f
-
-            val mf = g - musicDelayFrames
-            if (musicPcm != null && mf in 0L until musicFrames.toLong()) {
-                val off = mf.toInt() * 4
-                l += readShort(musicPcm, off) * musicVolume
-                r += readShort(musicPcm, off + 2) * musicVolume
-            }
-
-            val hf = g - hitOriginFrames
-            if (hitPcm != null && hf in 0L until hitFrames.toLong()) {
-                val off = hf.toInt() * 4
-                l += readShort(hitPcm, off)
-                r += readShort(hitPcm, off + 2)
-            }
-
-            val li = l.toInt().coerceIn(-32768, 32767)
-            val ri = r.toInt().coerceIn(-32768, 32767)
-            outBuf[out] = (li and 0xFF).toByte()
-            outBuf[out + 1] = ((li shr 8) and 0xFF).toByte()
-            outBuf[out + 2] = (ri and 0xFF).toByte()
-            outBuf[out + 3] = ((ri shr 8) and 0xFF).toByte()
-            out += 4
-        }
+        PcmMixer.mixPcmChunk(
+            outBuf = outBuf,
+            chunkFrames = chunkFrames,
+            startGlobalFrame = startGlobalFrame,
+            musicDelayFrames = musicDelayFrames,
+            hitOriginFrames = hitOriginFrames,
+            musicPcm = musicPcm,
+            musicFrames = musicFrames,
+            musicVolume = musicVolume,
+            hitPcm = hitPcm,
+            hitFrames = hitFrames
+        )
     }
 
-    fun extractWaveformPeaks(buckets: Int = 640): FloatArray {
-        val pcm = musicBytes ?: return FloatArray(0)
-        val totalFrames = pcm.size / 4
-        if (totalFrames <= 0 || buckets <= 0) return FloatArray(0)
-        val count = min(buckets, totalFrames)
-        val peaks = FloatArray(count)
-        var globalMax = 1e-6f
-        for (b in 0 until count) {
-            val f0 = (b.toLong() * totalFrames / count).toInt()
-            val f1 = ((b + 1L) * totalFrames / count).toInt().coerceAtMost(totalFrames)
-            val step = max(1, (f1 - f0) / 64)
-            var peak = 0f
-            var f = f0
-            while (f < f1) {
-                val off = f * 4
-                val l = kotlin.math.abs(readShort(pcm, off) / 32768f)
-                val r = kotlin.math.abs(readShort(pcm, off + 2) / 32768f)
-                val m = max(l, r)
-                if (m > peak) peak = m
-                f += step
-            }
-            peaks[b] = peak
-            if (peak > globalMax) globalMax = peak
-        }
-        val inv = 1f / globalMax
-        for (i in peaks.indices) peaks[i] = (peaks[i] * inv).coerceIn(0f, 1f)
-        return peaks
-    }
+    fun extractWaveformPeaks(buckets: Int = 640): FloatArray =
+        PcmMixer.extractWaveformPeaks(musicBytes, buckets)
 
     fun stopMusic() {
         stopUnified()
@@ -366,7 +325,7 @@ class GameAudio {
     }
 
     fun loadBundledHitsounds() {
-        for (name in BUNDLED_HITSOUNDS) {
+        for (name in PcmMixer.BUNDLED_HITSOUNDS) {
             if (soundCache.containsKey(name)) continue
             try {
                 val stream = GameAudio::class.java.getResourceAsStream("/sounds/$name.wav") ?: continue
@@ -386,7 +345,7 @@ class GameAudio {
 
     /**
      * Synthesizes the entire hitsound track at load time, then applies the
-     * reference's linked-stereo envelope limiter. This avoids per-hit clipping
+     * linked-stereo envelope limiter. This avoids per-hit clipping
      * and avoids spawning many Clips during playback.
      */
     fun synthesizeHitsounds(
@@ -396,126 +355,17 @@ class GameAudio {
         onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> }
     ): Boolean {
         disposeHitTrack()
-        if (events.isEmpty()) {
-            onProgress(0, 0)
-            return false
-        }
-        val sampleRate = 44100
-        val maxHitFrames = events.maxOfOrNull { event ->
-            (soundPcmCache[soundKey(event.type)]?.size ?: 0) / 4
-        } ?: 0
-        if (maxHitFrames <= 0) {
-            onProgress(events.size, events.size)
-            return false
-        }
-        val bufferFrames = ((totalDuration + maxHitFrames / sampleRate.toDouble() + 1.0) * sampleRate)
-            .toInt().coerceAtLeast(sampleRate)
-        val left = FloatArray(bufferFrames)
-        val right = FloatArray(bufferFrames)
-        var processed = 0
-        val reportStep = max(1, events.size / 100)
-        onProgress(0, events.size)
-        for (event in events) {
-            if (isCancelled()) return false
-            val pcm = soundPcmCache[soundKey(event.type)] ?: continue
-            val frames = pcm.size / 4
-            val start = (event.time * sampleRate).toInt()
-            if (start < 0) continue
-            val len = min(frames, bufferFrames - start)
-            if (len <= 0) continue
-            val gain = event.volume.toFloat()
-            var src = 0
-            for (i in 0 until len) {
-                val l = readShort(pcm, src) / 32768f
-                val r = readShort(pcm, src + 2) / 32768f
-                left[start + i] += l * gain
-                right[start + i] += r * gain
-                src += 4
-            }
-            processed++
-            if (processed % reportStep == 0) {
-                onProgress(processed, events.size)
-            }
-        }
-        if (isCancelled()) return false
-        onProgress(events.size, events.size)
-        limitBuffer(left, right, bufferFrames, sampleRate)
-        if (isCancelled()) return false
-        val bytes = ByteArray(bufferFrames * 4)
-        var out = 0
-        for (i in 0 until bufferFrames) {
-            writeShort(bytes, out, left[i])
-            writeShort(bytes, out + 2, right[i])
-            out += 4
-        }
-        if (isCancelled()) return false
+        val bytes = PcmMixer.synthesizeHitsoundTrack(
+            events = events,
+            soundPcmCache = soundPcmCache,
+            totalDuration = totalDuration,
+            isCancelled = isCancelled,
+            onProgress = onProgress
+        ) ?: return false
         hitTrackBytes = bytes
-        hitTrackFrames = bufferFrames
+        hitTrackFrames = bytes.size / 4
         hasHitTrack = true
         return true
-    }
-
-    private fun soundKey(type: String): String {
-        val direct = when (type) {
-            "Kick" -> "sndKick"
-            "KickHouse" -> "sndKickHouse"
-            "KickChroma" -> "sndKickChroma"
-            "KickRupture" -> "sndKickRupture"
-            "Snare" -> "sndSnareAcoustic2"
-            "SnareHouse" -> "sndSnareHouse"
-            "SnareVapor" -> "sndSnareVapor"
-            "Clap", "ClapHit" -> "sndClapHit"
-            "ClapHitEcho" -> "sndClapHitEcho"
-            "Hat" -> "sndHat"
-            "HatHouse" -> "sndHatHouse"
-            "Chuck" -> "sndChuck"
-            "Hammer" -> "sndHammer"
-            "Shaker" -> "sndShaker"
-            "ShakerLoud" -> "sndShakerLoud"
-            "Sidestick" -> "sndSidestick"
-            "Stick" -> "sndStick"
-            "ReverbClack" -> "sndReverbClack"
-            "ReverbClap" -> "sndReverbClap"
-            "Squareshot" -> "sndSquareshot"
-            "FireTile" -> "sndFireTile"
-            "IceTile" -> "sndIceTile"
-            "PowerUp" -> "sndPowerUp"
-            "PowerDown" -> "sndPowerDown"
-            "VehiclePositive" -> "sndVehiclePositive"
-            "VehicleNegative" -> "sndVehicleNegative"
-            "Sizzle" -> "sndSizzle"
-            else -> type
-        }
-        return if (soundPcmCache.containsKey(direct)) direct else "snd$type"
-    }
-
-    private fun readShort(bytes: ByteArray, offset: Int): Int {
-        val lo = bytes[offset].toInt() and 0xFF
-        val hi = bytes[offset + 1].toInt()
-        return (hi shl 8) or lo
-    }
-
-    private fun writeShort(bytes: ByteArray, offset: Int, value: Float) {
-        val sample = (value.coerceIn(-1f, 1f) * 32767f).toInt()
-        bytes[offset] = (sample and 0xFF).toByte()
-        bytes[offset + 1] = ((sample shr 8) and 0xFF).toByte()
-    }
-
-    private fun limitBuffer(left: FloatArray, right: FloatArray, length: Int, sampleRate: Int, threshold: Float = 0.9f) {
-        val attack = 1.0 - kotlin.math.exp(-1.0 / max(1, (sampleRate * 0.002).toInt()))
-        val release = 1.0 - kotlin.math.exp(-1.0 / max(1, (sampleRate * 0.080).toInt()))
-        var env = 0.0
-        for (i in 0 until length) {
-            val l = left[i]
-            val r = right[i]
-            val a = max(kotlin.math.abs(l), kotlin.math.abs(r))
-            env = if (a > env) env + (a - env) * attack else env + (a - env) * release
-            if (env > threshold) {
-                val g = (threshold / env).toFloat()
-                left[i] = l * g
-                right[i] = r * g
-            }
-        }
     }
 
     private fun disposeHitTrack() {
@@ -587,7 +437,7 @@ class GameAudio {
             "ogg" -> decodeOgg(bytes)
             else -> decodeWav(bytes)
         }
-        return toStereo44k(decoded.samples, decoded.channels, decoded.sampleRate, speed)
+        return PcmMixer.toStereo44k(decoded.samples, decoded.channels, decoded.sampleRate, speed)
     }
 
     private data class Pcm(val samples: ShortArray, val channels: Int, val sampleRate: Int)
@@ -638,36 +488,6 @@ class GameAudio {
         return Pcm(shorts, target.channels, target.sampleRate.toInt())
     }
 
-    private fun toStereo44k(samples: ShortArray, channels: Int, sampleRate: Int, speed: Double): ByteArray {
-        val frames = samples.size / max(1, channels)
-        val dstRate = 44100.0
-        val outFrames = max(1, (frames / speed * dstRate / sampleRate).toInt())
-        val out = ShortArray(outFrames * 2)
-        val step = speed * sampleRate / dstRate
-        for (i in 0 until outFrames) {
-            val srcPos = i * step
-            val i0 = srcPos.toInt().coerceIn(0, max(0, frames - 1))
-            val i1 = min(frames - 1, i0 + 1)
-            val frac = srcPos - i0
-            val l0 = samples[i0 * channels].toInt()
-            val l1 = samples[i1 * channels].toInt()
-            val left = l0 + ((l1 - l0) * frac).toInt()
-            val right = if (channels >= 2) {
-                val r0 = samples[i0 * channels + 1].toInt()
-                val r1 = samples[i1 * channels + 1].toInt()
-                r0 + ((r1 - r0) * frac).toInt()
-            } else left
-            out[i * 2] = left.coerceIn(-32768, 32767).toShort()
-            out[i * 2 + 1] = right.coerceIn(-32768, 32767).toShort()
-        }
-        val bytes = ByteArray(out.size * 2)
-        for (i in out.indices) {
-            bytes[i * 2] = (out[i].toInt() and 0xFF).toByte()
-            bytes[i * 2 + 1] = ((out[i].toInt() shr 8) and 0xFF).toByte()
-        }
-        return bytes
-    }
-
     private class ClipPool(
         private val pcm: ByteArray,
         size: Int,
@@ -697,17 +517,5 @@ class GameAudio {
                 try { clip.close() } catch (_: Exception) {}
             }
         }
-    }
-
-    companion object {
-        private val BUNDLED_HITSOUNDS = listOf(
-            "sndChuck", "sndClapHit", "sndClapHitEcho", "sndFireTile", "sndHammer",
-            "sndHat", "sndHatHouse", "sndIceTile", "sndKick", "sndKickChroma",
-            "sndKickHouse", "sndKickRupture", "sndPowerDown", "sndPowerUp",
-            "sndReverbClack", "sndReverbClap", "sndShaker", "sndShakerLoud",
-            "sndSidestick", "sndSizzle", "sndSnareAcoustic2", "sndSnareHouse",
-            "sndSnareVapor", "sndSquareshot", "sndStick", "sndVehicleNegative",
-            "sndVehiclePositive"
-        )
     }
 }

@@ -6,6 +6,7 @@ import com.adoktl.play.HitMargin
 import com.adoktl.play.LevelPlayer
 import com.adoktl.play.PlayState
 import com.adoktl.play.TimelineOverview
+import com.adoktl.play.resolvePlaybackElapsed
 import com.adoktl.platform.desktop.audio.GameAudio
 import com.adoktl.platform.desktop.gfx.DesktopAssets
 import com.adoktl.platform.desktop.gfx.GlDevice
@@ -13,6 +14,7 @@ import com.adoktl.render.gfx.SceneAssets
 import com.adoktl.render.scene.SceneRenderer
 import com.adoktl.settings.AppSettings
 import com.adoktl.ui.LevelLoadState
+import com.adoktl.ui.SessionHudState
 import com.adoktl.ui.TextureCompressionPrompt
 import com.adoktl.ui.TexturePromptChoice
 import com.adoktl.util.DebugLog
@@ -38,73 +40,6 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 
-internal data class ClockSyncResult(
-    val elapsed: Double,
-    val updatedStartNanos: Long
-)
-
-/**
- * Resolves playback elapsed time against the hardware audio clock while guaranteeing
- * monotonic non-decreasing playback progress during uninterrupted playback so audio
- * driver stalls or `SourceDataLine.longFramePosition` jitter never snap the timeline backward.
- */
-internal fun resolvePlaybackElapsed(
-    nowNanos: Long,
-    startNanos: Long,
-    lastAudioStartNanos: Long,
-    lastPlayingElapsed: Double,
-    hwElapsed: Double?,
-    audioRunning: Boolean
-): ClockSyncResult {
-    val wall = (nowNanos - startNanos) / 1_000_000_000.0
-    var newStart = startNanos
-    var elapsed = wall
-
-    if (hwElapsed != null && audioRunning) {
-        val withinStartupGrace = (nowNanos - lastAudioStartNanos) < 90_000_000L
-        if (!withinStartupGrace || hwElapsed > wall) {
-            val diff = hwElapsed - wall
-            if (diff > 0.045) {
-                // Audio clock ran ahead (e.g. render hitch): catch visual clock forward to audio.
-                newStart = nowNanos - (hwElapsed * 1_000_000_000.0).toLong()
-                elapsed = hwElapsed
-            } else if (diff < -0.045) {
-                // Hardware counter lagged/stalled: gently slow convergence without jumping backward.
-                val nudgeSec = min(0.012, (-diff) * 0.08)
-                newStart += (nudgeSec * 1_000_000_000.0).toLong()
-                elapsed = (nowNanos - newStart) / 1_000_000_000.0
-            } else {
-                // Gentle PLL toward hardware SourceDataLine frame counter preserves silky trail motion.
-                newStart -= (diff * 0.12 * 1_000_000_000.0).toLong()
-                elapsed = (nowNanos - newStart) / 1_000_000_000.0
-            }
-        }
-    }
-
-    if (elapsed < lastPlayingElapsed) {
-        elapsed = lastPlayingElapsed
-        val floorStart = nowNanos - (lastPlayingElapsed * 1_000_000_000.0).toLong()
-        if (newStart > floorStart) newStart = floorStart
-    }
-    return ClockSyncResult(elapsed = elapsed, updatedStartNanos = newStart)
-}
-
-data class SessionHudState(
-    val timeInLevel: Double = 0.0,
-    val totalDuration: Double = 0.0,
-    val currentTile: Int = 0,
-    val totalTiles: Int = 0,
-    val combo: Int = 0,
-    val score: Int = 0,
-    val state: PlayState = PlayState.IDLE,
-    val bpm: Double = 100.0,
-    val judgment: HitMargin? = null,
-    val manualMode: Boolean = false,
-    val planetCount: Int = 2,
-    val fps: Float = 0f,
-    val frameMs: Float = 0f
-)
-
 /**
  * Owns one playable/editable level session: async loading, preview/playback
  * transport, scrubbing, audio sync, GL canvas, and render loop.
@@ -113,7 +48,8 @@ class LevelSession(
     private val levelJson: String,
     private val baseDir: String?,
     private val explicitAudio: String? = null,
-    private val levelFilePath: String? = null
+    private val levelFilePath: String? = null,
+    private val archiveEntry: String? = null
 ) {
     @Volatile var level: LevelData? = null
         private set
@@ -164,6 +100,9 @@ class LevelSession(
     @Volatile private var filterWarmupDone = false
     @Volatile private var firstFrameCompleted = false
     @Volatile private var running = false
+    @Volatile private var resolvedBaseDir: String? = baseDir
+    @Volatile private var resolvedExplicitAudio: String? = explicitAudio
+    @Volatile private var sessionTempDir: File? = null
     private var loopThread: Thread? = null
     private var loadThread: Thread? = null
 
@@ -334,40 +273,138 @@ class LevelSession(
 
     private fun prepare() {
         try {
-            val rawJson = if (levelJson.isBlank() && !levelFilePath.isNullOrBlank()) {
-                val f = File(levelFilePath)
-                val sizeKb = max(1L, f.length() / 1024L)
+            val sourceFile = levelFilePath?.takeIf { it.isNotBlank() }?.let { File(it) }
+            val parsed: LevelData
+            val createdPlayer: LevelPlayer
+
+            if (levelJson.isBlank() && sourceFile != null && DesktopLevelArchive.isIlytxFile(sourceFile)) {
+                val sizeKb = max(1L, sourceFile.length() / 1024L)
                 _loadState.value = LevelLoadState(
                     visible = true,
                     progress = 0.02f,
-                    stage = "Reading level file",
+                    stage = "Decompressing ilytx archive",
                     detail = "$sizeKb KB"
                 )
-                val text = f.readText()
-                if (disposed) return
+                val extracted = DesktopLevelArchive.extractIlytx(
+                    file = sourceFile,
+                    isCancelled = { disposed }
+                ) { stage, frac ->
+                    if (!disposed) {
+                        _loadState.value = LevelLoadState(
+                            visible = true,
+                            progress = (0.02f + frac * 0.14f).coerceIn(0.02f, 0.16f),
+                            stage = stage,
+                            detail = "$sizeKb KB"
+                        )
+                    }
+                }
+                if (disposed) {
+                    extracted.tempDir.deleteRecursively()
+                    return
+                }
+                sessionTempDir = extracted.tempDir
+                resolvedBaseDir = extracted.tempDir.absolutePath
+                resolvedExplicitAudio = extracted.explicitAudio ?: explicitAudio
+                parsed = extracted.levelData
+                level = parsed
+
                 _loadState.value = LevelLoadState(
                     visible = true,
-                    progress = 0.06f,
-                    stage = "Parsing level",
-                    detail = "${max(1, text.length / 1024)} KB"
+                    progress = 0.18f,
+                    stage = "Building chart & timeline",
+                    detail = "${parsed.angleData.size} tiles"
                 )
-                text
-            } else {
-                levelJson
-            }
-            val parsed = LevelParser.parse(rawJson)
-            if (disposed) return
-            level = parsed
+                createdPlayer = LevelPlayer(parsed).apply {
+                    showTrail = appSettings.showTrail
+                    trailSampleMode = appSettings.trailSampleMode
+                }
+            } else if (levelJson.isBlank() && sourceFile != null && DesktopLevelArchive.isZipFile(sourceFile)) {
+                val sizeKb = max(1L, sourceFile.length() / 1024L)
+                _loadState.value = LevelLoadState(
+                    visible = true,
+                    progress = 0.02f,
+                    stage = "Extracting ZIP archive",
+                    detail = "$sizeKb KB"
+                )
+                DesktopLevelArchive.openZipChart(sourceFile, archiveEntry).use { zipCtx ->
+                    sessionTempDir = zipCtx.tempDir
+                    resolvedBaseDir = zipCtx.tempDir.absolutePath
+                    if (disposed) return
 
-            _loadState.value = LevelLoadState(
-                visible = true,
-                progress = 0.18f,
-                stage = "Building chart & timeline",
-                detail = "${parsed.angleData.size} tiles"
-            )
-            val createdPlayer = LevelPlayer(parsed).apply {
-                showTrail = appSettings.showTrail
-                trailSampleMode = appSettings.trailSampleMode
+                    parsed = zipCtx.levelData
+                    level = parsed
+                    _loadState.value = LevelLoadState(
+                        visible = true,
+                        progress = 0.14f,
+                        stage = "Building chart & timeline",
+                        detail = "${parsed.angleData.size} tiles"
+                    )
+                    createdPlayer = LevelPlayer(parsed).apply {
+                        showTrail = appSettings.showTrail
+                        trailSampleMode = appSettings.trailSampleMode
+                    }
+                    if (disposed) return
+
+                    val audioFile = DesktopLevelArchive.extractZipAudio(zipCtx, sourceFile)
+                    if (audioFile != null) {
+                        resolvedExplicitAudio = audioFile.absolutePath
+                    }
+                    val neededImages = ArrayList<String>(createdPlayer.requiredImages.size + 1).apply {
+                        addAll(createdPlayer.requiredImages)
+                        if (parsed.settings.trackTexture.isNotBlank()) add(parsed.settings.trackTexture)
+                    }
+                    if (neededImages.isNotEmpty()) {
+                        DesktopLevelArchive.extractZipImages(
+                            ctx = zipCtx,
+                            zipRawFile = sourceFile,
+                            imagePaths = neededImages,
+                            isCancelled = { disposed }
+                        ) { done, total ->
+                            val frac = if (total > 0) done.toFloat() / total else 1f
+                            _loadState.value = LevelLoadState(
+                                visible = true,
+                                progress = (0.18f + frac * 0.12f).coerceIn(0.18f, 0.30f),
+                                stage = "Extracting ZIP archive",
+                                detail = "$done / $total images"
+                            )
+                        }
+                    }
+                }
+            } else {
+                val rawJson = if (levelJson.isBlank() && sourceFile != null) {
+                    val sizeKb = max(1L, sourceFile.length() / 1024L)
+                    _loadState.value = LevelLoadState(
+                        visible = true,
+                        progress = 0.02f,
+                        stage = "Reading level file",
+                        detail = "$sizeKb KB"
+                    )
+                    val text = sourceFile.readText()
+                    if (disposed) return
+                    _loadState.value = LevelLoadState(
+                        visible = true,
+                        progress = 0.06f,
+                        stage = "Parsing level",
+                        detail = "${max(1, text.length / 1024)} KB"
+                    )
+                    text
+                } else {
+                    levelJson
+                }
+                parsed = LevelParser.parse(rawJson)
+                if (disposed) return
+                level = parsed
+
+                _loadState.value = LevelLoadState(
+                    visible = true,
+                    progress = 0.18f,
+                    stage = "Building chart & timeline",
+                    detail = "${parsed.angleData.size} tiles"
+                )
+                createdPlayer = LevelPlayer(parsed).apply {
+                    showTrail = appSettings.showTrail
+                    trailSampleMode = appSettings.trailSampleMode
+                }
             }
             val overview = createdPlayer.timelineOverview
             if (disposed) return
@@ -441,7 +478,7 @@ class LevelSession(
                 }
                 val gpuSnap = GlDevice.lastKnownGpuMemory
                 val probe = DesktopAssets.probeLevelTextures(
-                    baseDir = baseDir,
+                    baseDir = resolvedBaseDir,
                     imagePaths = createdPlayer.requiredImages,
                     texts = createdPlayer.requiredTexts
                 )
@@ -498,7 +535,7 @@ class LevelSession(
                     detail = "0 / $totalRes images"
                 )
                 decodedLevelAssets = DesktopAssets.decodeLevelAssets(
-                    baseDir = baseDir,
+                    baseDir = resolvedBaseDir,
                     imagePaths = createdPlayer.requiredImages,
                     texts = createdPlayer.requiredTexts,
                     maxTextureEdge = chosenMaxEdge,
@@ -1080,14 +1117,19 @@ class LevelSession(
         level = null
         canvas = null
         started = false
+        sessionTempDir?.let { dir ->
+            try { dir.deleteRecursively() } catch (_: Throwable) {}
+        }
+        sessionTempDir = null
     }
 
     private fun resolveMusic(parsed: LevelData): Triple<File?, Double, Double> {
         val pitch = parsed.settings.pitch.toDouble()
         val volume = parsed.settings.volume.toDouble()
-        val dir = baseDir?.let { File(it) }
-        if (explicitAudio != null) {
-            val f = File(explicitAudio)
+        val dir = resolvedBaseDir?.let { File(it) }
+        val audioPath = resolvedExplicitAudio
+        if (audioPath != null) {
+            val f = File(audioPath)
             if (f.exists()) return Triple(f, pitch, volume)
         }
         if (dir != null && dir.isDirectory) {

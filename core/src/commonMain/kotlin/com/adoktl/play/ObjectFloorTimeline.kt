@@ -18,7 +18,8 @@ data class FloorObjectRender(
     val iconScale: Float,
     val colorAlpha: Float = 1f,
     val glowEnabled: Boolean = false,
-    val glowColor: Int = 0xFFFFFFFF.toInt()
+    val glowColor: Int = 0xFFFFFFFF.toInt(),
+    val iconOutline: Boolean = false
 )
 
 /**
@@ -41,6 +42,10 @@ internal class ObjectFloorTrack(
         val redSwirl: Boolean = false,
         val iconAngleDeg: Double = 0.0,
         val iconFlipped: Boolean = false,
+        val iconOutlines: Boolean = false,
+        val graySetSpeedIcon: Boolean = false,
+        val setSpeedIconBpm: Double = 100.0,
+        val pitch: Double = 1.0,
         val glowEnabled: Boolean = false,
         val glowColor: Int = 0xFFFFFFFF.toInt()
     )
@@ -89,6 +94,8 @@ internal class ObjectFloorTrack(
     private val redSwirlSteps = ArrayList<StepKey<Boolean>>()
     private val flippedSteps = ArrayList<StepKey<Boolean>>()
     private val glowEnabledSteps = ArrayList<StepKey<Boolean>>()
+    private val iconOutlineSteps = ArrayList<StepKey<Boolean>>()
+    private val graySetSpeedIconSteps = ArrayList<StepKey<Boolean>>()
     private val glowColorKeys = ArrayList<GlowColorKey>()
 
     private data class GlowColorKey(
@@ -112,7 +119,12 @@ internal class ObjectFloorTrack(
             styleSteps.add(StepKey(start, s))
         }
         if (isEventFieldSet(ev, "trackType")) {
-            midspinSteps.add(StepKey(start, parseMidspin(ev["trackType"])))
+            val midspin = parseMidspin(ev["trackType"])
+            midspinSteps.add(StepKey(start, midspin))
+            if (midspin && !isEventFieldSet(ev, "trackAngle")) {
+                angleKeys.add(ScalarKey(start, 0.0, ease, curAngle, 360.0))
+                curAngle = 360.0
+            }
         }
         if (isEventFieldSet(ev, "trackIcon")) {
             iconSteps.add(StepKey(start, parseIconName(ev["trackIcon"])))
@@ -122,6 +134,14 @@ internal class ObjectFloorTrack(
         }
         if (isEventFieldSet(ev, "trackIconFlipped")) {
             flippedSteps.add(StepKey(start, isEnabled(ev["trackIconFlipped"], initialState.iconFlipped)))
+        }
+        if (isEventFieldSet(ev, "trackGraySetSpeedIcon") || isEventFieldSet(ev, "graySetSpeedIcon")) {
+            val rawGray = if (isEventFieldSet(ev, "trackGraySetSpeedIcon")) ev["trackGraySetSpeedIcon"] else ev["graySetSpeedIcon"]
+            graySetSpeedIconSteps.add(StepKey(start, isEnabled(rawGray, initialState.graySetSpeedIcon)))
+        }
+        if (isEventFieldSet(ev, "trackIconOutlines") || isEventFieldSet(ev, "floorIconOutlines")) {
+            val rawOutline = if (isEventFieldSet(ev, "trackIconOutlines")) ev["trackIconOutlines"] else ev["floorIconOutlines"]
+            iconOutlineSteps.add(StepKey(start, isEnabled(rawOutline, initialState.iconOutlines)))
         }
 
         val usedType = isEventFieldSet(ev, "trackColorType")
@@ -181,6 +201,7 @@ internal class ObjectFloorTrack(
         val iconName = evalStep(iconSteps, t, initialState.iconName)
         val redSwirl = evalStep(redSwirlSteps, t, initialState.redSwirl)
         val iconFlipped = evalStep(flippedSteps, t, initialState.iconFlipped)
+        val iconOutlineEnabled = evalStep(iconOutlineSteps, t, initialState.iconOutlines)
         val glowEnabled = evalStep(glowEnabledSteps, t, initialState.glowEnabled)
         val trackAngle = evalScalar(angleKeys, t, initialState.trackAngle)
         val iconAngleDeg = evalScalar(iconAngleKeys, t, initialState.iconAngleDeg)
@@ -219,11 +240,22 @@ internal class ObjectFloorTrack(
             "Minimal" -> baseFill to baseFill
             else -> baseFill to mixRgb(baseFill, 0x000000, 0.3)
         }
-        val iconType = mapIcon(iconName, redSwirl)
-        val dlc = iconType >= 9
-        val scaleAbs = if (dlc) 1.5f else 1f
+        val mappedIcon = mapIcon(iconName, redSwirl)
+        val gray = evalStep(graySetSpeedIconSteps, t, initialState.graySetSpeedIcon) && FloorIconResolver.isSpeedIcon(mappedIcon)
+        val iconType = when {
+            gray -> FloorIconResolver.toGraySpeedIcon(mappedIcon)
+            FloorIconResolver.isSpeedIcon(mappedIcon) -> {
+                val bpm = initialState.setSpeedIconBpm.coerceAtLeast(1e-3)
+                val beat = (60.0 / bpm) / initialState.pitch
+                val period = beat * 2.0
+                val phase = ((t % period) + period) % period
+                if (phase < beat) FloorIconResolver.toSpeedBeat2(mappedIcon) else mappedIcon
+            }
+            else -> mappedIcon
+        }
+        val scaleAbs = FloorIconResolver.scaleForType(iconType)
         return FloorObjectRender(
-            angle = if (midspin) 0.0 else 180.0 - trackAngle,
+            angle = if (midspin) -180.0 else 180.0 - trackAngle,
             midspin = midspin,
             style = style,
             color = 0xFF000000.toInt() or fg,
@@ -233,7 +265,8 @@ internal class ObjectFloorTrack(
             iconScale = if (iconFlipped) -scaleAbs else scaleAbs,
             colorAlpha = colorAlpha,
             glowEnabled = glowEnabled,
-            glowColor = glowColor
+            glowColor = glowColor,
+            iconOutline = iconOutlineEnabled && iconType != 1 && !gray
         )
     }
 
@@ -305,6 +338,10 @@ internal class ObjectFloorTrack(
                 redSwirl = isEnabled(raw["trackRedSwirl"], false),
                 iconAngleDeg = (raw["trackIconAngle"] as? Number)?.toDouble() ?: 0.0,
                 iconFlipped = isEnabled(raw["trackIconFlipped"], false),
+                iconOutlines = isEnabled(raw["trackIconOutlines"] ?: raw["floorIconOutlines"], false),
+                graySetSpeedIcon = isEnabled(raw["trackGraySetSpeedIcon"] ?: raw["graySetSpeedIcon"], false),
+                setSpeedIconBpm = (raw["trackSetSpeedIconBpm"] as? Number)?.toDouble() ?: 100.0,
+                pitch = max(0.1, pitch),
                 glowEnabled = isEnabled(raw["trackGlowEnabled"], false),
                 glowColor = ColorUtil.parse(raw["trackGlowColor"] as? String ?: "ffffff")
             )
@@ -337,10 +374,12 @@ internal class ObjectFloorTrack(
 
         private fun mapIcon(name: String, redSwirl: Boolean): Int = when (name) {
             "Swirl" -> if (redSwirl) 7 else 5
-            "Rabbit", "DoubleRabbit" -> 2
-            "Snail" -> 3
-            "DoubleSnail" -> 4
-            "Checkpoint", "Portal" -> 1
+            "Rabbit", "AnimatedRabbit" -> 2
+            "DoubleRabbit", "AnimatedDoubleRabbit" -> 16
+            "Snail", "AnimatedSnail" -> 3
+            "DoubleSnail", "AnimatedDoubleSnail" -> 4
+            "Checkpoint" -> 17
+            "Portal" -> 1
             "HoldArrowShort" -> 9
             "HoldArrowLong" -> 10
             "HoldReleaseShort" -> 11

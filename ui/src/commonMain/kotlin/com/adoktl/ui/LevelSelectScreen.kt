@@ -24,7 +24,8 @@ data class FilePickResult(
     val title: String,
     val baseUri: String? = null,
     val levels: List<LevelEntry> = emptyList(),
-    val filePath: String? = null
+    val filePath: String? = null,
+    val archiveEntry: String? = null
 )
 
 /** Cross-platform hooks for the unified player/editor transport & workspace. */

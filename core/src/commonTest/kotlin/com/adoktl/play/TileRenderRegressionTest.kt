@@ -65,9 +65,17 @@ class TileRenderRegressionTest {
         }
         assertTrue(midOuter && midInner && midCenter, "MidSpin mesh must have outer, inner, and center UVs")
 
-        // Gems must be pure 8-sided octagon (no end-cap faces): 8*6 + 8*6 + 6*3 = 114 indices
+        // Gems uses a 4-vertex textured sprite quad (6 indices) matching gem_floorMesh.png UVs [0..1]
         val gems = TileMeshGenerator.generateTileMesh(-180.0, 0.0, false, "Gems")
-        assertEquals(114, gems.indices.size, "Gems mesh must have pure octagon index count 114")
+        assertEquals(12, gems.vertices.size, "Gems mesh must be a 4-vertex quad")
+        assertEquals(6, gems.indices.size, "Gems mesh must have 6 quad indices")
+        assertEquals(8, gems.uvs.size, "Gems mesh must provide 0..1 quad UVs")
+
+        // Neon2 shares Neon expanded mesh dimensions for Multitap (taps=2) tiles
+        val neon2 = TileMeshGenerator.generateTileMesh(-180.0, 0.0, false, "Neon2")
+        val (n2x, n2y) = maxAbsXY(neon2.vertices)
+        assertEquals(nx, n2x, 1e-4f, "Neon2 width must match Neon")
+        assertEquals(ny, n2y, 1e-4f, "Neon2 length must match Neon")
     }
 
     @Test
@@ -132,5 +140,49 @@ class TileRenderRegressionTest {
         }
         val nonIntegerSeeds = snap.tiles.count { it.texSeed > 0f && it.texSeed != kotlin.math.floor(it.texSeed) }
         assertTrue(nonIntegerSeeds > 0, "Standard tiles must have non-integer texSeed for texture rotation")
+    }
+
+    @Test
+    fun iconsSupportDoubleRabbitCheckpointOutlinesHideAndNeon2Multitap() {
+        val json = """
+            {
+              "settings": {
+                "bpm": 120,
+                "countdownTicks": 0,
+                "separateCountdownTime": false,
+                "trackStyle": "Neon",
+                "floorIconOutlines": true
+              },
+              "angleData": [0, 0, 0, 0, 0, 0],
+              "actions": [
+                { "floor": 1, "eventType": "SetSpeed", "speedType": "Multiplier", "bpmMultiplier": 2.5 },
+                { "floor": 2, "eventType": "Checkpoint" },
+                { "floor": 2, "eventType": "Multitap", "taps": 2 },
+                { "floor": 3, "eventType": "ColorTrack", "floorIconOutlines": false, "justThisTile": true },
+                { "floor": 3, "eventType": "Twirl" },
+                { "floor": 4, "eventType": "Hide", "hideTileIcon": true },
+                { "floor": 4, "eventType": "Twirl" }
+              ]
+            }
+        """.trimIndent()
+        val level = LevelParser.parse(json)
+        val player = LevelPlayer(level)
+        val icons = FloorIconResolver.resolve(level, player.chart)
+
+        assertEquals(16, icons[1].type, "2.5x speed must resolve DoubleRabbit (16)")
+        assertTrue(icons[1].outline, "settings.floorIconOutlines=true must enable outline")
+        assertEquals(17, icons[2].type, "Checkpoint event must resolve Checkpoint (17)")
+        assertTrue(icons[2].outline)
+        assertTrue(!icons[3].outline, "justThisTile ColorTrack floorIconOutlines=false must disable outline on floor 3")
+        assertEquals(0, icons[4].type, "Hide(hideTileIcon=true) must hide tile icon")
+
+        val snapStart = player.snapshot(0.0, includeTrails = false)
+        assertEquals("Neon2", snapStart.tiles[2].trackStyle, "Multitap taps=2 on Neon must use Neon2")
+
+        // After advancing past floor 1, the SetSpeed icon turns gray (23 for DoubleRabbit) with outline cleared.
+        player.seekToLevelTime(player.chart.tileStartTimes[2] + 0.05)
+        val snapPassed = player.snapshot(0.0, includeTrails = false)
+        assertEquals(23, snapPassed.tiles[1].iconType, "Passed DoubleRabbit must become gray slice 23")
+        assertTrue(!snapPassed.tiles[1].iconOutline, "Gray speed icon must not draw outline")
     }
 }

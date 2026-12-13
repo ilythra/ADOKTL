@@ -24,12 +24,14 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import com.adoktl.platform.desktop.session.DesktopLevelArchive
 import com.adoktl.platform.desktop.session.LevelSession
 import com.adoktl.platform.desktop.ui.BorderlessFullscreenController
 import com.adoktl.platform.desktop.ui.GameViewport
 import com.adoktl.platform.desktop.ui.NativeFilePicker
 import com.adoktl.ui.ADOKTLApp
 import com.adoktl.ui.FilePickResult
+import com.adoktl.ui.ZipArchiveSelection
 import com.adoktl.util.DebugLog
 import java.awt.Frame
 import java.io.File
@@ -129,31 +131,93 @@ fun main() = application {
         ADOKTLApp(
             initialLevelJson = null,
             initialTitle = autoLevel?.name ?: "",
-            initialBaseDir = autoLevel?.parentFile?.absolutePath,
+            initialBaseDir = if (autoLevel != null && !DesktopLevelArchive.isZipFile(autoLevel) && !DesktopLevelArchive.isIlytxFile(autoLevel)) {
+                autoLevel.parentFile?.absolutePath
+            } else null,
             initialFilePath = autoLevel?.absolutePath,
+            initialArchiveEntry = System.getenv("ADOKTL_ZIP_ENTRY")?.takeIf { it.isNotBlank() },
             isFullscreen = isFullscreen,
             onToggleFullscreen = ::toggleFullscreen,
-            onPickLevel = { onResult ->
+            onPickArchiveAwareLevel = { onPicked, onZipChoice, onError ->
                 NativeFilePicker.pickAdofaiFile(
                     onSelected = { file ->
                         DebugLog.log("Selected level: ${file.absolutePath}")
-                        onResult(
-                            FilePickResult(
-                                json = "",
-                                title = file.name,
-                                baseUri = file.parentFile?.absolutePath,
-                                filePath = file.absolutePath
-                            )
-                        )
+                        when {
+                            DesktopLevelArchive.isZipFile(file) -> {
+                                Thread({
+                                    try {
+                                        val entries = DesktopLevelArchive.inspectZipLevels(file)
+                                        SwingUtilities.invokeLater {
+                                            when {
+                                                entries.isEmpty() -> onError("NO_LEVELS_IN_ZIP")
+                                                entries.size == 1 -> {
+                                                    val only = entries[0]
+                                                    val entryName = only.entryPath.replace('\\', '/').substringAfterLast('/')
+                                                    onPicked(
+                                                        FilePickResult(
+                                                            json = "",
+                                                            title = "${file.name} · $entryName",
+                                                            baseUri = null,
+                                                            filePath = file.absolutePath,
+                                                            archiveEntry = only.entryPath
+                                                        )
+                                                    )
+                                                }
+                                                else -> onZipChoice(
+                                                    ZipArchiveSelection(
+                                                        filePath = file.absolutePath,
+                                                        archiveName = file.name,
+                                                        entries = entries
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    } catch (t: Throwable) {
+                                        DebugLog.log("Failed to inspect ZIP ${file.name}: ${t.message}")
+                                        SwingUtilities.invokeLater {
+                                            onError(t.message ?: "Failed to read ZIP archive")
+                                        }
+                                    }
+                                }, "ADOKTL-InspectZip").apply {
+                                    isDaemon = true
+                                    start()
+                                }
+                            }
+                            DesktopLevelArchive.isIlytxFile(file) -> {
+                                onPicked(
+                                    FilePickResult(
+                                        json = "",
+                                        title = file.name,
+                                        baseUri = null,
+                                        filePath = file.absolutePath
+                                    )
+                                )
+                            }
+                            else -> {
+                                onPicked(
+                                    FilePickResult(
+                                        json = "",
+                                        title = file.name,
+                                        baseUri = file.parentFile?.absolutePath,
+                                        filePath = file.absolutePath
+                                    )
+                                )
+                            }
+                        }
                     }
                 )
             },
             filePickerButton = { onResult ->
                 DesktopFilePickerButton(onResult = onResult)
             },
-            gameViewFactory = { levelJson, baseDir, filePath, controls ->
-                val session = remember(levelJson, baseDir, filePath) {
-                    LevelSession(levelJson, baseDir, levelFilePath = filePath)
+            gameViewFactory = { levelJson, baseDir, filePath, archiveEntry, controls ->
+                val session = remember(levelJson, baseDir, filePath, archiveEntry) {
+                    LevelSession(
+                        levelJson = levelJson,
+                        baseDir = baseDir,
+                        levelFilePath = filePath,
+                        archiveEntry = archiveEntry
+                    )
                 }
                 LaunchedEffect(session) {
                     activeSession = session

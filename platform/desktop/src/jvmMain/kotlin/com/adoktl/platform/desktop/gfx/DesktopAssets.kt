@@ -33,7 +33,10 @@ object DesktopAssets {
     )
 
     fun load(device: GfxDevice): SceneAssets {
-        val tile = loadPng(device, "assets/texture.png", repeat = true)
+        val tile = loadPng(device, "assets/tile/tile_cracks.png", repeat = true)
+            ?: loadPng(device, "assets/texture.png", repeat = true)
+        val perlin = loadPng(device, "assets/tile/perlin.png", repeat = true)
+        val gem = loadPng(device, "assets/tile/gem_floorMesh.png", repeat = false)
         val hold = loadJsonPng(device, "assets/hold/hold_texture.json")
         val floorGlow = loadPng(device, "assets/tile/floor-top-glow.png")
         val red = loadPng(device, "assets/planets/planet_red.png")
@@ -60,11 +63,16 @@ object DesktopAssets {
                 }
             }
         }
+        val (iconAtlas, iconOutlineAtlas, iconCols, iconRows, iconSize) = loadIconAtlases(device)
         return SceneAssets(
             tileTexture = tile,
-            iconAtlas = buildIconAtlas(device),
-            iconAtlasCols = 15,
-            iconSize = 0.44f,
+            iconAtlas = iconAtlas,
+            iconAtlasCols = iconCols,
+            iconAtlasRows = iconRows,
+            iconSize = iconSize,
+            iconOutlineAtlas = iconOutlineAtlas,
+            perlinTexture = perlin,
+            gemTexture = gem,
             planetTextures = planets,
             holdTexture = hold,
             trackEdgeTextures = loadTrackEdgeTextures(device),
@@ -328,18 +336,9 @@ object DesktopAssets {
                 textTex.add(bmp?.let { uploadBitmap(device, it) })
                 if (System.nanoTime() - start >= maxNanos && !isDone) return null
             }
-            return SceneAssets(
-                tileTexture = baseAssets.tileTexture,
-                iconAtlas = baseAssets.iconAtlas,
-                iconAtlasCols = baseAssets.iconAtlasCols,
-                iconSize = baseAssets.iconSize,
-                planetTextures = baseAssets.planetTextures,
-                holdTexture = baseAssets.holdTexture,
-                trackEdgeTextures = baseAssets.trackEdgeTextures,
+            return baseAssets.copy(
                 decorationTextures = decoTex,
-                decorationTextTextures = textTex,
-                defaultBgTileTexture = baseAssets.defaultBgTileTexture,
-                floorGlowTexture = baseAssets.floorGlowTexture
+                decorationTextTextures = textTex
             )
         }
     }
@@ -673,11 +672,131 @@ object DesktopAssets {
                 null
             } ?: continue
             result[key] = device.createTexture(
-                GfxTextureDesc(image.width, image.height, GfxTextureFormat.RGBA8, clampToEdge = true),
+                GfxTextureDesc(
+                    image.width,
+                    image.height,
+                    GfxTextureFormat.RGBA8,
+                    clampToEdge = true,
+                    linearFilter = key != "basic"
+                ),
                 toRgba(image, flipY = false)
             )
         }
         return result
+    }
+
+    private data class IconAtlasBundle(
+        val icons: com.adoktl.render.gfx.GfxTexture?,
+        val outlines: com.adoktl.render.gfx.GfxTexture?,
+        val cols: Int,
+        val rows: Int,
+        val iconSize: Float
+    )
+
+    private fun loadIconAtlases(device: GfxDevice): IconAtlasBundle {
+        val iconsStrip = readPng("assets/tile/tile_icons.png")
+            ?: return IconAtlasBundle(buildIconAtlas(device), null, 15, 1, 0.44f)
+        val outlinesStrip = readPng("assets/tile/tile_icon_outlines.png")
+
+        val cellW = iconsStrip.width.coerceAtLeast(1)
+        val iconSlices = Array(23) { s ->
+            val y = s * cellW
+            if (y + cellW <= iconsStrip.height) iconsStrip.getSubimage(0, y, cellW, cellW) else null
+        }
+        val outlineSlices = Array(15) { s ->
+            val img = outlinesStrip ?: return@Array null
+            val y = s * cellW
+            if (y + cellW <= img.height) img.getSubimage(0, y, cellW, cellW) else null
+        }
+
+        val cols = 5
+        val rows = 5
+        val atlasSize = cols * cellW
+
+        fun buildGrid(picker: (slot: Int) -> BufferedImage?, flipCheck: (slot: Int) -> Boolean): com.adoktl.render.gfx.GfxTexture {
+            val grid = BufferedImage(atlasSize, atlasSize, BufferedImage.TYPE_INT_ARGB)
+            val g = grid.createGraphics()
+            g.composite = java.awt.AlphaComposite.Src
+            g.color = Color(0, 0, 0, 0)
+            g.fillRect(0, 0, atlasSize, atlasSize)
+            g.composite = java.awt.AlphaComposite.SrcOver
+            for (slot in 0 until 25) {
+                val src = picker(slot) ?: continue
+                val col = slot % cols
+                val row = slot / cols
+                val dx = col * cellW
+                val dy = row * cellW
+                if (flipCheck(slot)) {
+                    g.drawImage(src, dx + cellW, dy, dx, dy + cellW, 0, 0, src.width, src.height, null)
+                } else {
+                    g.drawImage(src, dx, dy, cellW, cellW, null)
+                }
+            }
+            g.dispose()
+            return device.createTexture(
+                GfxTextureDesc(grid.width, grid.height, GfxTextureFormat.RGBA8, clampToEdge = true, linearFilter = true),
+                toRgba(grid)
+            )
+        }
+
+        // Maps 1-based icon IDs 1..25 (slots 0..24) to ADOUAC TileIcons slices 0..22.
+        val iconTex = buildGrid(
+            picker = { slot ->
+                when (slot + 1) {
+                    1 -> iconSlices[14] // End / Portal
+                    2 -> iconSlices[0]  // Rabbit
+                    3 -> iconSlices[2]  // Snail
+                    4 -> iconSlices[3]  // DoubleSnail
+                    5, 6 -> iconSlices[5] // TwirlB
+                    7, 8 -> iconSlices[4] // TwirlR
+                    9 -> iconSlices[7]  // HoldArrowShort
+                    10 -> iconSlices[8] // HoldArrowLong
+                    11 -> iconSlices[9] // HoldReleaseShort
+                    12 -> iconSlices[10] // HoldReleaseLong
+                    13 -> iconSlices[11] // MultiPlanetTwo
+                    14 -> iconSlices[13] // MultiPlanetThreeLess
+                    15 -> iconSlices[12] // MultiPlanetThreeMore
+                    16 -> iconSlices[1] // DoubleRabbit
+                    17 -> iconSlices[6] // Checkpoint
+                    18 -> iconSlices[15] // Rabbit beat-2
+                    19 -> iconSlices[16] // DoubleRabbit beat-2
+                    20 -> iconSlices[17] // Snail beat-2
+                    21 -> iconSlices[18] // DoubleSnail beat-2
+                    22 -> iconSlices[19] // Rabbit gray
+                    23 -> iconSlices[20] // DoubleRabbit gray
+                    24 -> iconSlices[21] // Snail gray
+                    25 -> iconSlices[22] // DoubleSnail gray
+                    else -> null
+                }
+            },
+            flipCheck = { slot -> (slot + 1) == 6 || (slot + 1) == 8 }
+        )
+
+        val outlineTex = outlinesStrip?.let {
+            buildGrid(
+                picker = { slot ->
+                    when (slot + 1) {
+                        2, 18 -> outlineSlices[0]
+                        3, 20 -> outlineSlices[2]
+                        4, 21 -> outlineSlices[3]
+                        5, 6 -> outlineSlices[5]
+                        7, 8 -> outlineSlices[4]
+                        9 -> outlineSlices[7]
+                        10 -> outlineSlices[8]
+                        11 -> outlineSlices[9]
+                        12 -> outlineSlices[10]
+                        13 -> outlineSlices[11]
+                        14 -> outlineSlices[13]
+                        15 -> outlineSlices[12]
+                        16, 19 -> outlineSlices[1]
+                        17 -> outlineSlices[6]
+                        else -> null
+                    }
+                },
+                flipCheck = { slot -> (slot + 1) == 6 || (slot + 1) == 8 }
+            )
+        }
+        return IconAtlasBundle(iconTex, outlineTex, cols, rows, 0.52f)
     }
 
     private fun buildIconAtlas(device: GfxDevice): com.adoktl.render.gfx.GfxTexture? {

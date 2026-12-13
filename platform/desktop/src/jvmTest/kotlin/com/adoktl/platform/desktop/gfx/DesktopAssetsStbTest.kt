@@ -1,5 +1,6 @@
 package com.adoktl.platform.desktop.gfx
 
+import com.adoktl.render.gfx.*
 import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.File
@@ -9,6 +10,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class DesktopAssetsStbTest {
@@ -154,5 +156,70 @@ class DesktopAssetsStbTest {
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun gpuUploadSessionPreservesAtlasRowsAndTrackTextures() {
+        class StubTex(override val width: Int, override val height: Int) : GfxTexture
+        class StubDev : GfxDevice {
+            override val backend = GfxBackendType.OPENGL
+            override val backendInfo = "stub"
+            override val stats = GfxStats()
+            override fun createBuffer(desc: GfxBufferDesc, floatData: FloatArray?, intData: IntArray?) =
+                object : GfxBuffer { override val sizeBytes = desc.sizeBytes }
+            override fun updateBuffer(buffer: GfxBuffer, floatData: FloatArray, count: Int) {}
+            override fun updateIndexBuffer(buffer: GfxBuffer, intData: IntArray, count: Int) {}
+            override fun createTexture(desc: GfxTextureDesc, rgbaPixels: ByteArray): GfxTexture =
+                StubTex(desc.width, desc.height)
+            override fun createPipeline(desc: GfxPipelineDesc) =
+                object : GfxPipeline { override val desc = desc }
+            override fun beginFrame(viewport: GfxViewport, clear: GfxClearColor) {}
+            override fun endFrame() {}
+            override fun setCamera(viewProjection: FloatArray) {}
+            override fun bindPipeline(pipeline: GfxPipeline) {}
+            override fun bindVertexBuffer(buffer: GfxBuffer) {}
+            override fun bindIndexBuffer(buffer: GfxBuffer) {}
+            override fun bindInstanceBuffer(buffer: GfxBuffer) {}
+            override fun setUniform1f(name: String, value: Float) {}
+            override fun setUniform2f(name: String, x: Float, y: Float) {}
+            override fun setUniform3f(name: String, x: Float, y: Float, z: Float) {}
+            override fun setUniform4f(name: String, x: Float, y: Float, z: Float, w: Float) {}
+            override fun setUniformMat4(name: String, value: FloatArray) {}
+            override fun setUniformTexture(name: String, texture: GfxTexture, unit: Int) {}
+            override fun drawIndexed(indexCount: Int, instanceCount: Int) {}
+            override fun dispose() {}
+        }
+
+        val iconTex = StubTex(1280, 1280)
+        val outlineTex = StubTex(1280, 1280)
+        val perlinTex = StubTex(512, 512)
+        val gemTex = StubTex(511, 512)
+        val base = SceneAssets(
+            iconAtlas = iconTex,
+            iconAtlasCols = 5,
+            iconAtlasRows = 5,
+            iconSize = 0.52f,
+            iconOutlineAtlas = outlineTex,
+            perlinTexture = perlinTex,
+            gemTexture = gemTex
+        )
+        val decoded = DesktopAssets.decodeLevelAssets(
+            baseDir = null,
+            imagePaths = emptyList(),
+            texts = listOf("Hello")
+        )
+        val upload = DesktopAssets.GpuUploadSession(base, decoded)
+        var merged: SceneAssets? = null
+        while (merged == null) {
+            merged = upload.uploadStep(StubDev(), maxNanos = 1_000_000_000L)
+        }
+        assertSame(iconTex, merged.iconAtlas)
+        assertSame(outlineTex, merged.iconOutlineAtlas)
+        assertSame(perlinTex, merged.perlinTexture)
+        assertSame(gemTex, merged.gemTexture)
+        assertEquals(5, merged.iconAtlasCols)
+        assertEquals(5, merged.iconAtlasRows)
+        assertEquals(0.52f, merged.iconSize)
+        assertEquals(1, merged.decorationTextTextures.size)
     }
 }

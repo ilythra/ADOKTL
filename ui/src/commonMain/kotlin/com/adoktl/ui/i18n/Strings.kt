@@ -82,6 +82,9 @@ data class Strings(
     val unknownError: String,
     val stagePreparing: String,
     val stageReadingFile: String,
+    val stageInspectingArchive: String,
+    val stageExtractingZip: String,
+    val stageDecompressingIlytx: String,
     val stageParsingLevel: String,
     val stageBuildingTimeline: String,
     val stageLoadingMusic: String,
@@ -168,12 +171,21 @@ data class Strings(
     val loaderSync: String,
     val loaderAsync: String,
 
+    // Zip Level Chooser & Import Error
+    val zipDialogTitle: String,
+    val zipDialogHint: String,
+    val importErrorTitle: String,
+    val zipNoLevelsError: String,
+
     // Notifications
     val dismiss: String
 ) {
     fun localizeLoadStage(raw: String): String = when (raw) {
         "", "Preparing" -> stagePreparing
         "Reading level file" -> stageReadingFile
+        "Inspecting archive" -> stageInspectingArchive
+        "Extracting ZIP archive" -> stageExtractingZip
+        "Decompressing ilytx archive" -> stageDecompressingIlytx
         "Parsing level" -> stageParsingLevel
         "Building chart & timeline" -> stageBuildingTimeline
         "Loading music" -> stageLoadingMusic
@@ -205,7 +217,7 @@ val EnStrings = Strings(
     recentCharts = "Recent Charts",
     selectLevelTitle = "Select Level",
     chooseAdofaiPrompt = "Choose an ADOFAI level file",
-    pickAdofaiHint = "Pick a .adofai chart file to play",
+    pickAdofaiHint = "Pick a .adofai, .zip, or .ilytx chart file to play",
     levelsFoundCount = { n -> "$n level(s) found" },
     chooseAnotherFile = "Choose Another File",
     unknownLevel = "Unknown Level",
@@ -249,6 +261,9 @@ val EnStrings = Strings(
     unknownError = "Unknown error",
     stagePreparing = "Preparing",
     stageReadingFile = "Reading level file",
+    stageInspectingArchive = "Scanning archive",
+    stageExtractingZip = "Extracting ZIP archive",
+    stageDecompressingIlytx = "Decompressing ilytx archive",
     stageParsingLevel = "Parsing level",
     stageBuildingTimeline = "Building chart & timeline",
     stageLoadingMusic = "Loading music",
@@ -332,6 +347,10 @@ val EnStrings = Strings(
     chartLoader = "Chart Loader",
     loaderSync = "Sync",
     loaderAsync = "Async",
+    zipDialogTitle = "Choose Level in ZIP",
+    zipDialogHint = "Select an .adofai file from this ZIP archive to load.",
+    importErrorTitle = "Failed to Open File",
+    zipNoLevelsError = "No .adofai chart file was found inside this ZIP archive.",
     dismiss = "Dismiss"
 )
 
@@ -343,7 +362,7 @@ val ZhCnStrings = Strings(
     recentCharts = "最近打开的谱面",
     selectLevelTitle = "选择谱面",
     chooseAdofaiPrompt = "选择一个 ADOFAI 谱面文件",
-    pickAdofaiHint = "请选择 .adofai 谱面文件以开始预览与游玩",
+    pickAdofaiHint = "请选择 .adofai、.zip 或 .ilytx 谱面文件以开始预览与游玩",
     levelsFoundCount = { n -> "共找到 $n 个谱面" },
     chooseAnotherFile = "选择其他文件",
     unknownLevel = "未知谱面",
@@ -387,6 +406,9 @@ val ZhCnStrings = Strings(
     unknownError = "未知错误",
     stagePreparing = "准备中",
     stageReadingFile = "读取谱面文件",
+    stageInspectingArchive = "扫描压缩包结构",
+    stageExtractingZip = "正在解压 ZIP 压缩包",
+    stageDecompressingIlytx = "正在解压 ilytx 谱面",
     stageParsingLevel = "解析谱面数据",
     stageBuildingTimeline = "构建轨道与时间轴",
     stageLoadingMusic = "加载音乐文件",
@@ -470,6 +492,10 @@ val ZhCnStrings = Strings(
     chartLoader = "谱面加载模式",
     loaderSync = "同步",
     loaderAsync = "异步",
+    zipDialogTitle = "选择压缩包中的谱面",
+    zipDialogHint = "请选择要从该 ZIP 压缩包中加载的 .adofai 文件。",
+    importErrorTitle = "打开文件失败",
+    zipNoLevelsError = "该 ZIP 压缩包内未找到 .adofai 谱面文件。",
     dismiss = "关闭"
 )
 

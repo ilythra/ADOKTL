@@ -1,7 +1,7 @@
 package com.adoktl.render.gfx
 
-/** Graphics backends that ADOKTL targets. Only OpenGL is implemented today. */
-enum class GfxBackendType { OPENGL, VULKAN, DIRECT3D12 }
+/** Graphics backends that ADOKTL targets. */
+enum class GfxBackendType { OPENGL, OPENGLES, VULKAN, DIRECT3D12 }
 
 enum class GfxBufferKind { VERTEX, INDEX, INSTANCE, UNIFORM }
 
@@ -101,11 +101,15 @@ data class GfxStats(
 )
 
 /** GPU resources shared by the scene renderer (loaded by the platform). */
-class SceneAssets(
+data class SceneAssets(
     val tileTexture: GfxTexture? = null,
     val iconAtlas: GfxTexture? = null,
     val iconAtlasCols: Int = 15,
+    val iconAtlasRows: Int = 1,
     val iconSize: Float = 0.44f,
+    val iconOutlineAtlas: GfxTexture? = null,
+    val perlinTexture: GfxTexture? = null,
+    val gemTexture: GfxTexture? = null,
     val planetTextures: Map<Int, GfxTexture> = emptyMap(),
     val holdTexture: GfxTexture? = null,
     val trackEdgeTextures: Map<String, GfxTexture> = emptyMap(),

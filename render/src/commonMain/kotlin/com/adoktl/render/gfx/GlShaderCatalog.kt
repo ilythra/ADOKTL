@@ -1,23 +1,450 @@
-package com.adoktl.platform.desktop.gfx
+package com.adoktl.render.gfx
 
 /**
- * GLSL 330 core post-processing shaders for ADOFAI `SetFilter` & common `SetFilterAdvanced`
- * effects, modeled after ADOUAC `FilterPrograms` + `ScreenEffects.shader`.
- *
- * Uniform contract shared across all filter programs:
- *  - `uniform sampler2D uSourceTex;`
- *  - `uniform sampler2D uExtraTex;` (optional, e.g. MotionBlur / Blur pass)
- *  - `uniform vec2 uScreenResolution;`
- *  - `uniform float uTimeX;`
- *  - `uniform float uIntensity;` (0..1+)
- *  - `uniform vec4 uParam0;` (filter-specific scalar/vec4 fields)
- *  - `uniform vec4 uParam1;`
- *  - `uniform vec4 uColor0;`
+ * Target GLSL dialect used to prefix shared vertex/fragment shaders.
  */
-internal object GlFilterShaders {
+enum class GlShaderProfile {
+    /** Desktop OpenGL 3.3 Core (`#version 330 core`). */
+    GL_330_CORE,
 
-    const val FULLSCREEN_VERT = """
-#version 330 core
+    /** Mobile OpenGL ES 3.00 (`#version 300 es` with explicit `highp` precision). */
+    GLES_300;
+
+    fun vertexHeader(): String = when (this) {
+        GL_330_CORE -> "#version 330 core"
+        GLES_300 -> "#version 300 es\nprecision highp float;"
+    }
+
+    fun fragmentHeader(): String = when (this) {
+        GL_330_CORE -> "#version 330 core"
+        GLES_300 -> "#version 300 es\nprecision highp float;\nprecision highp sampler2D;"
+    }
+}
+
+/**
+ * Shared OpenGL 3.3 / OpenGL ES 3.00 shader catalog for all [GfxPipelineKey]s.
+ */
+object GlShaders {
+
+    fun shaderSources(
+        key: GfxPipelineKey,
+        profile: GlShaderProfile = GlShaderProfile.GL_330_CORE
+    ): Pair<String, String> = when (key) {
+        GfxPipelineKey.TILE ->
+            "${profile.vertexHeader()}\n$TILE_VERT_BODY" to
+                "${profile.fragmentHeader()}\n$TILE_FRAG_BODY"
+
+        GfxPipelineKey.SPRITE, GfxPipelineKey.TEXT ->
+            "${profile.vertexHeader()}\n$SPRITE_VERT_BODY" to
+                "${profile.fragmentHeader()}\n$SPRITE_FRAG_BODY"
+
+        GfxPipelineKey.TRAIL ->
+            "${profile.vertexHeader()}\n$TRAIL_VERT_BODY" to
+                "${profile.fragmentHeader()}\n$TRAIL_FRAG_BODY"
+
+        GfxPipelineKey.FLASH ->
+            "${profile.vertexHeader()}\n$FLASH_VERT_BODY" to
+                "${profile.fragmentHeader()}\n$FLASH_FRAG_BODY"
+
+        GfxPipelineKey.HOLD ->
+            "${profile.vertexHeader()}\n$HOLD_VERT_BODY" to
+                "${profile.fragmentHeader()}\n$HOLD_FRAG_BODY"
+
+        GfxPipelineKey.DECO ->
+            "${profile.vertexHeader()}\n$DECO_VERT_BODY" to
+                "${profile.fragmentHeader()}\n$DECO_FRAG_BODY"
+
+        GfxPipelineKey.SCREEN_EFFECT ->
+            "${profile.vertexHeader()}\n$FULLSCREEN_VERT_BODY" to
+                "${profile.fragmentHeader()}\n$SCREEN_EFFECT_FRAG_BODY"
+
+        GfxPipelineKey.FILTER ->
+            filterVertexSource(profile) to
+                GlFilterShaders.fragmentSource("Passthrough", profile)
+    }
+
+    fun filterVertexSource(profile: GlShaderProfile = GlShaderProfile.GL_330_CORE): String =
+        "${profile.vertexHeader()}\n$FULLSCREEN_VERT_BODY"
+
+    private const val TILE_VERT_BODY = """
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aColor;
+layout(location = 2) in vec2 aUv;
+layout(location = 3) in vec4 iModel0;
+layout(location = 4) in vec4 iModel1;
+layout(location = 5) in vec4 iModel2;
+layout(location = 6) in vec4 iModel3;
+layout(location = 7) in vec3 iColor;
+layout(location = 8) in vec3 iBgColor;
+layout(location = 9) in float iOpacity;
+layout(location = 10) in float iTexSeed;
+layout(location = 11) in float iFloorIconType;
+layout(location = 12) in float iFloorIconAngle;
+layout(location = 13) in float iIconScale;
+uniform mat4 uViewProj;
+out vec3 vColor;
+out vec3 vInstanceColor;
+out vec3 vInstanceBgColor;
+out float vOpacity;
+out float vTexSeed;
+out vec2 vWorldPosition;
+out vec2 vUv;
+out vec2 vIconLocalPos;
+out float vFloorIconType;
+out float vFloorIconAngle;
+out float vIconScale;
+void main() {
+    mat4 model = mat4(iModel0, iModel1, iModel2, iModel3);
+    vec4 world = model * vec4(aPos, 1.0);
+    vColor = aColor;
+    vInstanceColor = iColor;
+    vInstanceBgColor = iBgColor;
+    vOpacity = iOpacity;
+    vTexSeed = iTexSeed;
+    vWorldPosition = world.xy;
+    vUv = aUv;
+    vIconLocalPos = aPos.xy;
+    vFloorIconType = iFloorIconType;
+    vFloorIconAngle = iFloorIconAngle;
+    vIconScale = iIconScale;
+    gl_Position = uViewProj * world;
+}
+"""
+
+    private const val TILE_FRAG_BODY = """
+in vec3 vColor;
+in vec3 vInstanceColor;
+in vec3 vInstanceBgColor;
+in float vOpacity;
+in float vTexSeed;
+in vec2 vWorldPosition;
+in vec2 vUv;
+in vec2 vIconLocalPos;
+in float vFloorIconType;
+in float vFloorIconAngle;
+in float vIconScale;
+uniform sampler2D uTileTexture;
+uniform float uTexScale;
+uniform float uTextureEnabled;
+uniform sampler2D uIconAtlas;
+uniform float uIconAtlasCols;
+uniform float uIconAtlasRows;
+uniform float uIconSize;
+uniform sampler2D uIconOutlineAtlas;
+uniform float uIconOutlineEnabled;
+uniform sampler2D uTrackEdge;
+uniform float uEdgeGradient;
+uniform float uEdgeTune;
+uniform float uEdgeBaseBorder;
+uniform sampler2D uPerlinTexture;
+uniform float uPerlinEnabled;
+uniform float uPerlinScale;
+uniform float uPerlinStrength;
+uniform sampler2D uGemTexture;
+uniform float uGemEnabled;
+out vec4 fragColor;
+vec3 safePow(vec3 c, float exponent) {
+    return mix(vec3(0.0), pow(max(c, vec3(0.00001)), vec3(exponent)), greaterThan(c, vec3(0.0)));
+}
+vec3 srgbToLinear(vec3 c) {
+    return safePow(c, 2.2);
+}
+vec3 linearToSrgb(vec3 c) {
+    return safePow(c, 1.0 / 2.2);
+}
+void main() {
+    if (vOpacity < 0.005) discard;
+    vec3 instColor = srgbToLinear(vInstanceColor);
+    vec3 instBgColor = srgbToLinear(vInstanceBgColor);
+    vec3 color;
+    float outAlpha = vOpacity;
+    if (uGemEnabled > 0.5) {
+        vec4 gemTex = texture(uGemTexture, clamp(vUv, 0.0, 1.0));
+        if (gemTex.a < 0.02) discard;
+        color = instColor * srgbToLinear(gemTex.rgb);
+        outAlpha *= gemTex.a;
+    } else if (uEdgeGradient > 0.5) {
+        vec3 base = mix(instColor, instBgColor, uEdgeBaseBorder);
+        vec3 edge = srgbToLinear(texture(uTrackEdge, vec2(0.5, clamp(vUv.y, 0.0, 1.0))).rgb);
+        vec3 border = edge * uEdgeTune;
+        if (uPerlinEnabled > 0.5) {
+            vec2 pUv = vec2(fract(vTexSeed * 0.37), fract(vTexSeed * 0.73)) + vIconLocalPos * uPerlinScale;
+            float perlin = srgbToLinear(texture(uPerlinTexture, pUv).rgb).r * uPerlinStrength;
+            border = border + vec3(perlin * perlin * perlin);
+        }
+        color = base * min(border, vec3(1.0));
+    } else {
+        color = mix(instBgColor, instColor, vColor.r);
+    }
+    if (uGemEnabled < 0.5 && vTexSeed > 0.5 && uTextureEnabled > 0.5) {
+        vec2 uv = vIconLocalPos * uTexScale;
+        float angle = vTexSeed * 6.2831853;
+        float c = cos(angle);
+        float s = sin(angle);
+        uv = vec2(uv.x * c - uv.y * s, uv.x * s + uv.y * c);
+        uv += vec2(fract(vTexSeed * 0.37), fract(vTexSeed * 0.13));
+        vec4 texColor = texture(uTileTexture, uv);
+        if (texColor.a < 0.05) discard;
+        color *= srgbToLinear(texColor.rgb);
+    }
+    float rawIcon = floor(vFloorIconType + 0.5);
+    bool drawOutline = rawIcon >= 100.0;
+    float iconId = drawOutline ? (rawIcon - 100.0) : rawIcon;
+    if (iconId > 0.5 && uIconSize > 0.0) {
+        float iconAngle = -vFloorIconAngle;
+        float c = cos(iconAngle);
+        float s = sin(iconAngle);
+        vec2 rotatedPos = vec2(
+            vIconLocalPos.x * c - vIconLocalPos.y * s,
+            vIconLocalPos.x * s + vIconLocalPos.y * c
+        );
+        if (vIconScale < 0.0) rotatedPos.x = -rotatedPos.x;
+        vec2 localUv = rotatedPos / (uIconSize * max(abs(vIconScale), 0.0001)) + 0.5;
+        if (localUv.x >= 0.0 && localUv.x <= 1.0 && localUv.y >= 0.0 && localUv.y <= 1.0) {
+            float cols = max(uIconAtlasCols, 1.0);
+            float rows = max(uIconAtlasRows, 1.0);
+            float idx = iconId - 1.0;
+            float col = mod(idx, cols);
+            float row = floor(idx / cols);
+            vec2 cellUv = clamp(localUv, 0.004, 0.996);
+            vec2 atlasUv = vec2((col + cellUv.x) / cols, ((rows - 1.0 - row) + cellUv.y) / rows);
+            if (drawOutline && uIconOutlineEnabled > 0.5) {
+                vec4 outlineTex = texture(uIconOutlineAtlas, atlasUv);
+                if (outlineTex.a > 0.005) {
+                    color = mix(color, srgbToLinear(outlineTex.rgb), outlineTex.a);
+                }
+            }
+            vec4 iconColor = texture(uIconAtlas, atlasUv);
+            if (iconColor.a > 0.005) {
+                color = mix(color, srgbToLinear(iconColor.rgb), iconColor.a);
+            }
+        }
+    }
+    fragColor = vec4(linearToSrgb(color), outAlpha);
+}
+"""
+
+    private const val SPRITE_VERT_BODY = """
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec2 aUv;
+layout(location = 2) in vec4 iModel0;
+layout(location = 3) in vec4 iModel1;
+layout(location = 4) in vec4 iModel2;
+layout(location = 5) in vec4 iModel3;
+layout(location = 6) in vec4 iColor;
+uniform mat4 uViewProj;
+out vec2 vUv;
+out vec4 vColor;
+void main() {
+    mat4 model = mat4(iModel0, iModel1, iModel2, iModel3);
+    vUv = aUv;
+    vColor = iColor;
+    gl_Position = uViewProj * model * vec4(aPos, 1.0);
+}
+"""
+
+    private const val SPRITE_FRAG_BODY = """
+in vec2 vUv;
+in vec4 vColor;
+uniform sampler2D uPlanetTexture;
+uniform float uUseTexture;
+uniform float uFrame;
+uniform vec4 uTint;
+out vec4 fragColor;
+void main() {
+    if (uUseTexture > 0.5) {
+        vec2 uv = vec2(vUv.x / 11.0 + uFrame / 11.0, vUv.y);
+        vec4 tex = texture(uPlanetTexture, uv);
+        if (tex.a < 0.01) discard;
+        fragColor = vec4(tex.rgb * uTint.rgb * vColor.rgb, tex.a * vColor.a);
+        return;
+    }
+    vec2 centered = vUv * 2.0 - 1.0;
+    float d = length(centered);
+    float body = 1.0 - smoothstep(0.86, 1.0, d);
+    float glow = exp(-d * d * 3.0) * 0.35;
+    float alpha = clamp(body + glow * (1.0 - body), 0.0, 1.0);
+    if (alpha <= 0.004) discard;
+    vec3 color = vColor.rgb * (0.85 + 0.15 * body);
+    fragColor = vec4(color, alpha * vColor.a);
+}
+"""
+
+    private const val TRAIL_VERT_BODY = """
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec4 aColor;
+layout(location = 2) in vec2 aUv;
+uniform mat4 uViewProj;
+out vec4 vColor;
+out vec2 vUv;
+void main() {
+    vColor = aColor;
+    vUv = aUv;
+    gl_Position = uViewProj * vec4(aPos, 1.0);
+}
+"""
+
+    private const val TRAIL_FRAG_BODY = """
+in vec4 vColor;
+in vec2 vUv;
+out vec4 fragColor;
+void main() {
+    vec2 centered = vUv * 2.0 - 1.0;
+    float dist = length(centered);
+    float gaussian = exp(-dist * dist * 2.05);
+    float feather = 1.0 - smoothstep(0.68, 1.16, dist);
+    float cloudNoise = 0.88 + 0.07 * sin(vUv.x * 17.0 + vUv.y * 31.0)
+                          + 0.05 * sin(vUv.x * 43.0 - vUv.y * 19.0);
+    float softAlpha = gaussian * feather * cloudNoise;
+    float alpha = vColor.a * softAlpha;
+    if (alpha <= 0.0005) discard;
+    fragColor = vec4(vColor.rgb * alpha, alpha);
+}
+"""
+
+    private const val FLASH_VERT_BODY = """
+layout(location = 0) in vec3 aPos;
+void main() {
+    gl_Position = vec4(aPos, 1.0);
+}
+"""
+
+    private const val FLASH_FRAG_BODY = """
+uniform vec4 uColor;
+out vec4 fragColor;
+void main() {
+    fragColor = uColor;
+}
+"""
+
+    private const val HOLD_VERT_BODY = """
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec2 aUv;
+uniform mat4 uViewProj;
+uniform vec2 uOffset;
+out vec2 vUv;
+void main() {
+    vUv = aUv;
+    gl_Position = uViewProj * vec4(aPos.xy + uOffset, aPos.z, 1.0);
+}
+"""
+
+    private const val HOLD_FRAG_BODY = """
+uniform sampler2D uMap;
+uniform float uCompletion;
+uniform vec3 uColor;
+uniform float uOpacity;
+in vec2 vUv;
+out vec4 fragColor;
+void main() {
+    vec4 tex = texture(uMap, vUv);
+    float filled = vUv.y <= uCompletion ? 1.0 : 0.0;
+    vec3 base = tex.rgb;
+    vec3 col = base * mix(0.55, 1.15, filled);
+    col = mix(col, col * uColor, 0.35 * filled);
+    float core = smoothstep(0.4, 0.0, abs(vUv.x - 0.5));
+    col = mix(col, vec3(1.0), core * mix(0.25, 0.5, filled));
+    float a = tex.a * uOpacity;
+    if (a <= 0.003) discard;
+    fragColor = vec4(col, a);
+}
+"""
+
+    private const val DECO_VERT_BODY = """
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec2 aUv;
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+out vec2 vUv;
+out vec2 vWorldPos;
+void main() {
+    vec4 wp = uModel * vec4(aPos, 1.0);
+    vUv = aUv;
+    vWorldPos = wp.xy;
+    gl_Position = uViewProj * wp;
+}
+"""
+
+    private const val DECO_FRAG_BODY = """
+in vec2 vUv;
+in vec2 vWorldPos;
+uniform sampler2D uMap;
+uniform sampler2D uBgTex;
+uniform vec4 uColor;
+uniform vec2 uTileRepeat;
+uniform float uBlendMode;
+uniform vec2 uViewportSize;
+uniform float uMaskMode;
+uniform float uMaskCount;
+uniform sampler2D uMaskTex0;
+uniform sampler2D uMaskTex1;
+uniform sampler2D uMaskTex2;
+uniform sampler2D uMaskTex3;
+uniform mat4 uMaskInv0;
+uniform mat4 uMaskInv1;
+uniform mat4 uMaskInv2;
+uniform mat4 uMaskInv3;
+uniform vec2 uMaskTile0;
+uniform vec2 uMaskTile1;
+uniform vec2 uMaskTile2;
+uniform vec2 uMaskTile3;
+out vec4 fragColor;
+
+bool hitMask(sampler2D tex, mat4 invMat, vec2 tileRep) {
+    vec2 lp = (invMat * vec4(vWorldPos, 0.0, 1.0)).xy + 0.5;
+    if (lp.x < 0.0 || lp.x > 1.0 || lp.y < 0.0 || lp.y > 1.0) return false;
+    return texture(tex, fract(lp * tileRep)).a > 0.2;
+}
+
+void main() {
+    vec2 scaledUv = vUv * max(uTileRepeat, vec2(0.001));
+    vec2 uv = vec2(
+        uTileRepeat.x <= 1.0001 ? clamp(scaledUv.x, 0.0, 1.0) : fract(scaledUv.x),
+        uTileRepeat.y <= 1.0001 ? clamp(scaledUv.y, 0.0, 1.0) : fract(scaledUv.y)
+    );
+    vec4 tex = texture(uMap, uv) * uColor;
+    if (uMaskMode > 0.5 && uMaskCount > 0.5) {
+        bool masked = false;
+        if (uMaskCount > 0.5) masked = masked || hitMask(uMaskTex0, uMaskInv0, uMaskTile0);
+        if (uMaskCount > 1.5) masked = masked || hitMask(uMaskTex1, uMaskInv1, uMaskTile1);
+        if (uMaskCount > 2.5) masked = masked || hitMask(uMaskTex2, uMaskInv2, uMaskTile2);
+        if (uMaskCount > 3.5) masked = masked || hitMask(uMaskTex3, uMaskInv3, uMaskTile3);
+        if (uMaskMode < 1.5 && !masked) discard;
+        if (uMaskMode > 1.5 && masked) discard;
+    }
+    if (tex.a <= 0.002) discard;
+
+    int bm = int(uBlendMode + 0.5);
+    if (bm == 1) {
+        fragColor = vec4(tex.rgb * tex.a, 0.0);
+    } else if (bm == 2) {
+        fragColor = vec4(tex.rgb * tex.a, 0.0);
+    } else if (bm == 6) {
+        fragColor = vec4(mix(vec3(1.0), tex.rgb, tex.a), 1.0);
+    } else if (bm == 3 || bm == 4 || bm == 5) {
+        vec2 suv = clamp(gl_FragCoord.xy / max(uViewportSize, vec2(1.0)), 0.0, 1.0);
+        vec3 dst = texture(uBgTex, suv).rgb;
+        vec3 b = tex.rgb;
+        vec3 res;
+        if (bm == 3) {
+            res = vec3(
+                dst.r > 0.5 ? 1.0 - 2.0 * (1.0 - dst.r) * (1.0 - b.r) : 2.0 * dst.r * b.r,
+                dst.g > 0.5 ? 1.0 - 2.0 * (1.0 - dst.g) * (1.0 - b.g) : 2.0 * dst.g * b.g,
+                dst.b > 0.5 ? 1.0 - 2.0 * (1.0 - dst.b) * (1.0 - b.b) : 2.0 * dst.b * b.b
+            );
+        } else if (bm == 4) {
+            res = (1.0 - dst) * dst * b + dst * (1.0 - (1.0 - dst) * (1.0 - b));
+        } else {
+            res = abs(dst - b);
+        }
+        fragColor = vec4(mix(dst, res, tex.a), 1.0);
+    } else {
+        fragColor = vec4(tex.rgb * tex.a, tex.a);
+    }
+}
+"""
+
+    internal const val FULLSCREEN_VERT_BODY = """
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec2 aUv;
 out vec2 vUv;
@@ -26,6 +453,72 @@ void main() {
     gl_Position = vec4(aPos, 1.0);
 }
 """
+
+    private const val SCREEN_EFFECT_FRAG_BODY = """
+in vec2 vUv;
+uniform sampler2D uSourceTex;
+uniform sampler2D uBloomTex;
+uniform vec2 uSourceTexel;
+uniform vec2 uTile;
+uniform vec2 uScroll;
+uniform vec4 uParam0;
+uniform vec4 uParam1;
+uniform float uParam2;
+uniform float uPass;
+out vec4 fragColor;
+
+vec4 blur5(vec2 uv) {
+    vec2 a = uSourceTexel * uParam0.xy;
+    vec2 b = uSourceTexel * uParam0.zw;
+    vec4 center = texture(uSourceTex, clamp(uv, 0.0, 1.0));
+    vec4 sum = texture(uSourceTex, clamp(uv + a, 0.0, 1.0))
+             + texture(uSourceTex, clamp(uv - a, 0.0, 1.0))
+             + texture(uSourceTex, clamp(uv + b, 0.0, 1.0))
+             + texture(uSourceTex, clamp(uv - b, 0.0, 1.0));
+    return 0.182 * center + 0.2045 * sum;
+}
+
+void main() {
+    int pass = int(uPass + 0.5);
+    if (pass == 0) {
+        fragColor = texture(uSourceTex, fract(vUv * max(uTile, vec2(0.001))));
+    } else if (pass == 1) {
+        fragColor = texture(uSourceTex, fract(vUv + uScroll));
+    } else if (pass == 2) {
+        vec4 col = clamp(texture(uSourceTex, clamp(vUv, 0.0, 1.0)), 0.0, 1.0);
+        float lum = dot(col.rgb, vec3(0.3, 0.59, 0.11));
+        fragColor = lum < uParam2 ? vec4(0.0) : col;
+    } else if (pass == 3) {
+        fragColor = blur5(vUv);
+    } else if (pass == 4) {
+        vec4 center = texture(uSourceTex, clamp(vUv, 0.0, 1.0));
+        vec4 blurred = blur5(vUv);
+        fragColor = mix(center, blurred, uParam2);
+    } else if (pass == 5) {
+        vec4 col = clamp(texture(uSourceTex, clamp(vUv, 0.0, 1.0)), 0.0, 1.0);
+        vec4 bloom = texture(uBloomTex, clamp(vUv, 0.0, 1.0)) * uParam1 * uParam0.x;
+        fragColor = col + bloom;
+    } else {
+        fragColor = texture(uSourceTex, clamp(vUv, 0.0, 1.0));
+    }
+}
+"""
+}
+
+/**
+ * Shared GLSL 330 core & GLSL ES 3.00 post-processing shaders for ADOFAI `SetFilter` &
+ * common `SetFilterAdvanced` effects.
+ */
+object GlFilterShaders {
+
+    val ALL_FILTER_KEYS: List<String> = listOf(
+        "Grayscale", "Sepia", "Invert", "Contrast", "BrightContrastSat", "ColorRGB", "Posterize",
+        "Aberration", "Pixelate", "Handheld", "Arcade", "LED", "EightiesTV", "FiftiesTV", "VHS",
+        "Static", "Grain", "Compression", "Glitch", "Blur", "BlurFocus", "GaussianBlur",
+        "RadialBlur", "Sharpen", "Fisheye", "Waves", "Rain", "Blizzard", "PixelSnow",
+        "HexagonBlack", "Neon", "EdgeBlackLine", "NightVision", "Funk", "Drawing", "OilPaint",
+        "SuperDot", "WaterDrop", "LightWater", "Tunnel", "MotionBlur", "Weird3D", "Passthrough"
+    )
 
     fun resolveKey(filterName: String): String {
         val raw = filterName.trim()
@@ -80,13 +573,16 @@ void main() {
         }
     }
 
-    fun fragmentSource(key: String): String = when (key) {
-        "Grayscale" -> frag("""
+    fun fragmentSource(
+        key: String,
+        profile: GlShaderProfile = GlShaderProfile.GL_330_CORE
+    ): String = when (key) {
+        "Grayscale" -> frag(profile, """
             float lum = dot(c.rgb, vec3(0.299, 0.587, 0.114));
             float k = clamp(uParam0.x, 0.0, 1.0);
             fragColor = vec4(mix(c.rgb, vec3(lum), k), c.a);
         """)
-        "Sepia" -> frag("""
+        "Sepia" -> frag(profile, """
             vec3 sep = vec3(
                 dot(c.rgb, vec3(0.393, 0.769, 0.189)),
                 dot(c.rgb, vec3(0.349, 0.686, 0.168)),
@@ -95,15 +591,15 @@ void main() {
             float k = clamp(uParam0.x, 0.0, 1.0);
             fragColor = vec4(mix(c.rgb, clamp(sep, 0.0, 1.0), k), c.a);
         """)
-        "Invert" -> frag("""
+        "Invert" -> frag(profile, """
             float k = clamp(uParam0.x, 0.0, 1.0);
             fragColor = vec4(mix(c.rgb, 1.0 - c.rgb, k), c.a);
         """)
-        "Contrast" -> frag("""
+        "Contrast" -> frag(profile, """
             float ct = clamp(uParam0.x, 0.0, 4.0);
             fragColor = vec4(clamp((c.rgb - 0.5) * ct + 0.5, 0.0, 1.0), c.a);
         """)
-        "BrightContrastSat" -> frag("""
+        "BrightContrastSat" -> frag(profile, """
             float br = clamp(uParam0.x, 0.0, 4.0);
             float sat = clamp(uParam0.y, 0.0, 4.0);
             float ct = clamp(uParam0.z, 0.0, 4.0);
@@ -113,22 +609,22 @@ void main() {
             rgb = (rgb - 0.5) * ct + 0.5;
             fragColor = vec4(clamp(rgb, 0.0, 1.0), c.a);
         """)
-        "ColorRGB" -> frag("""
+        "ColorRGB" -> frag(profile, """
             fragColor = vec4(clamp(c.rgb + uParam0.xyz, 0.0, 1.0), c.a);
         """)
-        "Posterize" -> frag("""
+        "Posterize" -> frag(profile, """
             float levels = max(2.0, uParam0.x);
             vec3 p = floor(c.rgb * levels) / levels;
             fragColor = vec4(mix(c.rgb, clamp(p, 0.0, 1.0), clamp(uIntensity, 0.0, 1.0)), c.a);
         """)
-        "Aberration" -> frag("""
+        "Aberration" -> frag(profile, """
             float off = clamp(uParam0.x, -0.08, 0.08);
             float r = texture(uSourceTex, clamp(vUv + vec2(off, 0.0), 0.0, 1.0)).r;
             float g = c.g;
             float b = texture(uSourceTex, clamp(vUv + vec2(0.0, off), 0.0, 1.0)).b;
             fragColor = vec4(r, g, b, c.a);
         """)
-        "Pixelate" -> frag("""
+        "Pixelate" -> frag(profile, """
             float px = max(0.0, uParam0.x);
             if (px <= 0.0001) {
                 fragColor = c;
@@ -142,7 +638,7 @@ void main() {
                 fragColor = vec4(texture(uSourceTex, clamp(uv2, 0.0, 1.0)).rgb, c.a);
             }
         """)
-        "Handheld" -> frag("""
+        "Handheld" -> frag(profile, """
             vec2 grid = vec2(240.0, 180.0);
             vec2 uv = (floor(vUv * grid) + 0.5) / grid;
             vec3 col = texture(uSourceTex, uv).rgb;
@@ -151,7 +647,7 @@ void main() {
             vec3 pal = mix(vec3(0.06, 0.22, 0.06), vec3(0.61, 0.74, 0.06), q);
             fragColor = vec4(mix(c.rgb, pal, clamp(uIntensity, 0.0, 1.0)), c.a);
         """)
-        "Arcade" -> frag("""
+        "Arcade" -> frag(profile, """
             vec2 uv = vUv * 2.0 - 1.0;
             uv *= 1.0 + 0.045 * dot(uv, uv);
             vec2 suv = uv * 0.5 + 0.5;
@@ -168,7 +664,7 @@ void main() {
             }
             fragColor = vec4(mix(c.rgb, fx, clamp(uIntensity, 0.0, 1.0)), c.a);
         """)
-        "LED" -> frag("""
+        "LED" -> frag(profile, """
             float size = clamp(uParam0.x, 1.0, 24.0) * max(1.0, uScreenResolution.y / 720.0);
             vec2 res = max(vec2(1.0), uScreenResolution);
             vec2 cell = res / size;
@@ -179,7 +675,7 @@ void main() {
             vec3 fx = col * mix(0.68, 1.04, mask);
             fragColor = vec4(mix(c.rgb, fx, clamp(uIntensity, 0.0, 1.0)), c.a);
         """)
-        "EightiesTV" -> frag("""
+        "EightiesTV" -> frag(profile, """
             float line = sin(vUv.y * 240.0 + uTimeX * 14.0);
             float wob = sin(vUv.y * 18.0 + uTimeX * 7.0) * 0.0012;
             vec2 uv = clamp(vec2(vUv.x + wob, vUv.y), 0.0, 1.0);
@@ -189,7 +685,7 @@ void main() {
             vec3 col = vec3(r, g, b) * (0.95 + 0.05 * line);
             fragColor = vec4(mix(c.rgb, col, clamp(uIntensity, 0.0, 1.0)), c.a);
         """)
-        "FiftiesTV" -> frag("""
+        "FiftiesTV" -> frag(profile, """
             float jit = (hash12(vec2(floor(uTimeX * 24.0), 1.0)) - 0.5) * 0.0022;
             vec2 uv = clamp(vUv + vec2(jit * 0.5, jit), 0.0, 1.0);
             vec3 col = texture(uSourceTex, uv).rgb;
@@ -199,7 +695,7 @@ void main() {
             vec3 fx = clamp(vec3(lum * 1.03, lum * 0.98, lum * 0.90) * vig + n, 0.0, 1.0);
             fragColor = vec4(mix(c.rgb, fx, clamp(uIntensity, 0.0, 1.0)), c.a);
         """)
-        "VHS" -> frag("""
+        "VHS" -> frag(profile, """
             float track = clamp(uParam0.x, 0.0, 1.5);
             float band = smoothstep(0.0, 0.15, abs(sin(vUv.y * 5.0 - uTimeX * 1.8)));
             float jitter = (hash12(vec2(floor(vUv.y * 180.0), floor(uTimeX * 30.0))) - 0.5) * track * 0.022 * (1.0 - band * 0.7);
@@ -210,17 +706,17 @@ void main() {
             float snow = (hash12(uv * 512.0 + uTimeX * 60.0) - 0.5) * 0.07 * track;
             fragColor = vec4(clamp(vec3(r, g, b) + snow, 0.0, 1.0), c.a);
         """)
-        "Static" -> frag("""
+        "Static" -> frag(profile, """
             float fade = clamp(uParam0.x, 0.0, 1.0);
             float n = hash12(vUv * max(vec2(64.0), uScreenResolution) * 0.5 + uTimeX * 53.0);
             fragColor = vec4(mix(c.rgb, vec3(n), fade * 0.25), c.a);
         """)
-        "Grain" -> frag("""
+        "Grain" -> frag(profile, """
             float strength = clamp(uParam0.x / 32.0, 0.0, 2.0);
             float n = (hash12(vUv * max(vec2(64.0), uScreenResolution) + uTimeX * 41.0) - 0.5) * 0.055 * strength;
             fragColor = vec4(clamp(c.rgb + n, 0.0, 1.0), c.a);
         """)
-        "Compression" -> frag("""
+        "Compression" -> frag(profile, """
             float p = clamp(uParam0.x, 0.0, 9.0);
             float t = floor(uTimeX * 12.0);
             vec2 blkA = floor(vUv * vec2(24.0, 19.0)) * 4.0 * t;
@@ -231,7 +727,7 @@ void main() {
             float offX = clamp(hT * (hA * hA * hA) * (hB * hB * hB) * p * 0.02, 0.0, 0.14);
             fragColor = vec4(texture(uSourceTex, clamp(vec2(vUv.x + offX, vUv.y), 0.0, 1.0)).rgb, c.a);
         """)
-        "Glitch" -> frag("""
+        "Glitch" -> frag(profile, """
             float t4 = floor(uTimeX * 4.0) * 37.5;
             float band = floor(vUv.y * 16.0) * 0.0625 + t4;
             float rSeed = hash12(vec2(band, band)) * 16.0;
@@ -250,7 +746,7 @@ void main() {
             float bC = texture(uSourceTex, clamp(vec2(vUv.x + shift - split, vUv.y), 0.0, 1.0)).b;
             fragColor = vec4(mix(c.rgb, vec3(rC, src.g, bC), k), c.a);
         """)
-        "Blur" -> frag("""
+        "Blur" -> frag(profile, """
             vec2 pxStep = clamp(uParam0.x, 0.0, 8.0) / max(vec2(1.0), uScreenResolution);
             vec3 sum = vec3(0.0);
             for (int x = -1; x <= 1; x++) {
@@ -262,7 +758,7 @@ void main() {
             }
             fragColor = vec4(sum * 0.0625, c.a);
         """)
-        "BlurFocus" -> frag("""
+        "BlurFocus" -> frag(profile, """
             float sz = clamp(uParam0.x, 0.0, 16.0);
             vec2 center = vec2(uParam0.y, uParam0.z) * 0.5 + 0.5;
             vec2 d = vUv - center;
@@ -275,7 +771,7 @@ void main() {
             }
             fragColor = vec4(acc / 7.0, c.a);
         """)
-        "GaussianBlur" -> frag("""
+        "GaussianBlur" -> frag(profile, """
             float sz = clamp(uParam0.x, 0.0, 12.0) * 0.45;
             vec2 texel = (1.0 / max(vec2(1.0), uScreenResolution)) * uParam1.xy * sz;
             vec3 sum = c.rgb * 0.227027;
@@ -285,7 +781,7 @@ void main() {
                   + texture(uSourceTex, clamp(vUv - texel * 3.230769, 0.0, 1.0)).rgb) * 0.070270;
             fragColor = vec4(sum, c.a);
         """)
-        "RadialBlur" -> frag("""
+        "RadialBlur" -> frag(profile, """
             float inten = clamp(uParam0.x, -1.5, 1.5) * 0.008;
             vec2 dir = vUv - 0.5;
             vec3 sum = vec3(0.0);
@@ -295,7 +791,7 @@ void main() {
             }
             fragColor = vec4(sum / 8.0, c.a);
         """)
-        "Sharpen" -> frag("""
+        "Sharpen" -> frag(profile, """
             float stepX = min(abs(uParam0.x), 4.0) / max(1.0, uScreenResolution.x);
             float val = clamp(uParam0.y > 0.0 ? uParam0.y : 4.0, 0.0, 6.0);
             vec3 n0 = texture(uSourceTex, clamp(vUv + vec2(stepX, 0.0), 0.0, 1.0)).rgb;
@@ -307,7 +803,7 @@ void main() {
             vec3 hi = max(c.rgb, max(max(n0, n1), max(n2, n3)));
             fragColor = vec4(clamp(sharp, lo, hi), c.a);
         """)
-        "Fisheye" -> frag("""
+        "Fisheye" -> frag(profile, """
             float d = clamp(uParam0.x, -2.0, 2.5) - 0.5;
             vec2 p = vUv - 0.5;
             float r = length(p);
@@ -324,13 +820,13 @@ void main() {
             }
             fragColor = vec4(texture(uSourceTex, clamp(uv, 0.0, 1.0)).rgb, c.a);
         """)
-        "Waves" -> frag("""
+        "Waves" -> frag(profile, """
             float waveInt = uParam0.x;
             float off = sin((uTimeX * 0.1 + vUv.y) * (waveInt - 10.0)) * 0.005
                       + sin((uTimeX * 0.07 + vUv.y) * waveInt) * 0.009;
             fragColor = vec4(texture(uSourceTex, clamp(vec2(vUv.x + off, vUv.y), 0.0, 1.0)).rgb, c.a);
         """)
-        "Rain" -> frag("""
+        "Rain" -> frag(profile, """
             float inten = clamp(uParam0.x * 1.1, 0.0, 1.2);
             vec2 uv = vUv;
             uv.x += uv.y * 0.14;
@@ -342,7 +838,7 @@ void main() {
             vec3 col = texture(uSourceTex, clamp(vUv + vec2(0.0, drop * 0.008), 0.0, 1.0)).rgb + vec3(0.55, 0.75, 0.95) * drop;
             fragColor = vec4(clamp(col, 0.0, 1.0), c.a);
         """)
-        "Blizzard" -> frag("""
+        "Blizzard" -> frag(profile, """
             float spd = clamp(uParam0.x, 0.1, 4.0);
             vec2 uv = vUv;
             float flakes = 0.0;
@@ -360,7 +856,7 @@ void main() {
             }
             fragColor = vec4(clamp(c.rgb + vec3(flakes * clamp(uIntensity, 0.0, 1.2)), 0.0, 1.0), c.a);
         """)
-        "PixelSnow" -> frag("""
+        "PixelSnow" -> frag(profile, """
             float thresh = clamp(uParam0.x, 0.5, 1.0);
             vec2 grid = vec2(64.0, 36.0);
             vec2 p = vUv * grid + vec2(sin(uTimeX) * 1.5, uTimeX * 8.0);
@@ -369,7 +865,7 @@ void main() {
             float snow = step(1.0 - (1.01 - thresh) * 2.2, h);
             fragColor = vec4(mix(c.rgb, vec3(1.0), snow * 0.50), c.a);
         """)
-        "HexagonBlack" -> frag("""
+        "HexagonBlack" -> frag(profile, """
             float sz = clamp(uParam0.x, 0.1, 6.0);
             vec2 res = max(vec2(1.0), uScreenResolution);
             vec2 st = (vUv * res) / (22.0 * sz);
@@ -384,7 +880,7 @@ void main() {
             vec3 col = texture(uSourceTex, suv).rgb * edge;
             fragColor = vec4(col, c.a);
         """)
-        "Neon" -> frag("""
+        "Neon" -> frag(profile, """
             float weight = clamp(uParam0.x, 0.5, 16.0);
             vec2 tx = (1.0 / max(vec2(1.0), uScreenResolution)) * weight * 0.14;
             vec3 g1 = texture(uSourceTex, vUv + tx).rgb - texture(uSourceTex, vUv - tx).rgb;
@@ -392,7 +888,7 @@ void main() {
             vec3 edge = clamp((abs(g1) + abs(g2)) * 1.1, 0.0, 1.0);
             fragColor = vec4(mix(c.rgb, edge, clamp(uIntensity, 0.0, 1.0)), c.a);
         """)
-        "EdgeBlackLine" -> frag("""
+        "EdgeBlackLine" -> frag(profile, """
             vec2 tx = 1.0 / max(vec2(1.0), uScreenResolution);
             vec3 g1 = texture(uSourceTex, vUv + tx).rgb - texture(uSourceTex, vUv - tx).rgb;
             vec3 g2 = texture(uSourceTex, vUv + vec2(-tx.x, tx.y)).rgb - texture(uSourceTex, vUv + vec2(tx.x, -tx.y)).rgb;
@@ -400,7 +896,7 @@ void main() {
             vec3 fx = mix(c.rgb, vec3(0.0), smoothstep(0.28, 0.72, e) * 0.65);
             fragColor = vec4(mix(c.rgb, fx, clamp(uIntensity, 0.0, 1.0)), c.a);
         """)
-        "NightVision" -> frag("""
+        "NightVision" -> frag(profile, """
             float lum = dot(c.rgb, vec3(0.299, 0.587, 0.114));
             float scan = 0.92 + 0.08 * sin(vUv.y * 220.0);
             float n = (hash12(vUv * 420.0 + uTimeX * 30.0) - 0.5) * 0.05;
@@ -408,14 +904,14 @@ void main() {
             vec3 nv = vec3(0.18, 0.92, 0.28) * clamp(lum * 1.05 + n, 0.0, 1.0) * scan * vig;
             fragColor = vec4(mix(c.rgb, nv, clamp(uIntensity, 0.0, 1.0)), c.a);
         """)
-        "Funk" -> frag("""
+        "Funk" -> frag(profile, """
             float ang = uTimeX * 2.4;
             vec3 k = vec3(0.57735);
             float ca = cos(ang);
             vec3 rot = c.rgb * ca + cross(k, c.rgb) * sin(ang) + k * dot(k, c.rgb) * (1.0 - ca);
             fragColor = vec4(mix(c.rgb, clamp(rot * 1.02, 0.0, 1.0), clamp(uIntensity, 0.0, 1.0)), c.a);
         """)
-        "Drawing" -> frag("""
+        "Drawing" -> frag(profile, """
             float fade = clamp(uParam0.x, 0.0, 1.0);
             vec2 tx = 1.2 / max(vec2(1.0), uScreenResolution);
             float l0 = dot(c.rgb, vec3(0.299, 0.587, 0.114));
@@ -426,7 +922,7 @@ void main() {
             vec3 sketch = mix(vec3(0.95, 0.94, 0.90) * hatch, vec3(0.1), edge);
             fragColor = vec4(mix(sketch, c.rgb, 1.0 - fade), c.a);
         """)
-        "OilPaint" -> frag("""
+        "OilPaint" -> frag(profile, """
             float r = clamp(uParam0.x, 0.4, 2.4);
             vec2 tx = r / max(vec2(1.0), uScreenResolution);
             vec3 m0 = (texture(uSourceTex, vUv).rgb + texture(uSourceTex, vUv + vec2(-tx.x, 0.0)).rgb + texture(uSourceTex, vUv + vec2(0.0, -tx.y)).rgb) / 3.0;
@@ -434,7 +930,7 @@ void main() {
             vec3 col = floor(mix(m0, m1, 0.5) * 16.0 + 0.5) / 16.0;
             fragColor = vec4(col, c.a);
         """)
-        "SuperDot" -> frag("""
+        "SuperDot" -> frag(profile, """
             vec2 res = max(vec2(1.0), uScreenResolution);
             vec2 cell = res / (5.0 * max(1.0, res.y / 720.0));
             vec2 gv = fract(vUv * cell) - 0.5;
@@ -445,7 +941,7 @@ void main() {
             vec3 fx = col * (0.55 + 0.50 * dotMask);
             fragColor = vec4(mix(c.rgb, fx, clamp(uIntensity, 0.0, 1.0)), c.a);
         """)
-        "WaterDrop" -> frag("""
+        "WaterDrop" -> frag(profile, """
             float d = uParam0.x;
             float scale = mix(1.0, 4.5, clamp((64.0 - d) / 56.0, 0.0, 1.0));
             vec2 p = vUv * vec2(14.0, 9.0);
@@ -457,20 +953,20 @@ void main() {
             vec2 uv = clamp(vUv - gv * lens * 0.011 * scale, 0.0, 1.0);
             fragColor = texture(uSourceTex, uv);
         """)
-        "LightWater" -> frag("""
+        "LightWater" -> frag(profile, """
             float inten = clamp(uParam0.x, -2.5, 2.5);
             float w1 = sin(vUv.x * 24.0 + uTimeX * 3.0) * cos(vUv.y * 19.0 - uTimeX * 2.5);
             vec2 uv = clamp(vUv + vec2(w1, -w1) * 0.002 * inten, 0.0, 1.0);
             fragColor = texture(uSourceTex, uv);
         """)
-        "Tunnel" -> frag("""
+        "Tunnel" -> frag(profile, """
             vec2 p = vUv - 0.5;
             float r = length(p) * 2.0;
-            float ang = atan(p.y, p.x) / 6.2831853 + 0.5;
+            float ang = (length(p) > 0.00001) ? (atan(p.y, p.x) / 6.2831853 + 0.5) : 0.0;
             vec2 puv = vec2(fract(ang), clamp(r, 0.0, 1.0));
             fragColor = texture(uSourceTex, puv);
         """)
-        "MotionBlur" -> frag("""
+        "MotionBlur" -> frag(profile, """
             float scale = clamp(uParam0.x, 0.0, 1.5);
             vec2 dir = (vUv - 0.5) * 0.010 * scale;
             vec3 acc = vec3(0.0);
@@ -480,20 +976,20 @@ void main() {
             }
             fragColor = vec4(acc / 6.0, c.a);
         """)
-        "Weird3D" -> frag("""
+        "Weird3D" -> frag(profile, """
             float off = 0.0028 * clamp(uIntensity, 0.0, 1.5);
             float r = texture(uSourceTex, clamp(vUv + vec2(off, 0.0), 0.0, 1.0)).r;
             float g = c.g;
             float b = texture(uSourceTex, clamp(vUv - vec2(off, 0.0), 0.0, 1.0)).b;
             fragColor = vec4(r, g, b, c.a);
         """)
-        else -> frag("""
+        else -> frag(profile, """
             fragColor = c;
         """)
     }
 
-    private fun frag(body: String): String = """
-#version 330 core
+    private fun frag(profile: GlShaderProfile, body: String): String = """
+${profile.fragmentHeader()}
 in vec2 vUv;
 uniform sampler2D uSourceTex;
 uniform sampler2D uExtraTex;

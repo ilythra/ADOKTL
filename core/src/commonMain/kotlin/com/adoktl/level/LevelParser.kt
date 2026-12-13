@@ -8,21 +8,31 @@ object LevelParser {
     private val parser = StringParser()
 
     fun parse(jsonString: String): LevelData {
-        val root = parser.parse(jsonString) as? Map<String, Any?>
+        val clean = jsonString.removePrefix("\uFEFF")
+        val root = parser.parse(clean) as? Map<String, Any?>
             ?: throw IllegalArgumentException("Invalid ADOFAI level JSON")
 
         val angleData = parseAngleData(root["angleData"], root["pathData"] as? String)
-        val settings = parseSettings(root["settings"] as? Map<String, Any?> ?: emptyMap())
-        val actions = parseActions(root["actions"] as? List<*>)
-        val decorations = parseDecorations(root["decorations"] as? List<*>)
-
-        return LevelData(
+        @Suppress("UNCHECKED_CAST")
+        return buildLevelData(
             angleData = angleData,
-            settings = settings,
-            actions = actions,
-            decorations = decorations
+            settingsMap = root["settings"] as? Map<String, Any?> ?: emptyMap(),
+            actionsList = root["actions"] as? List<*>,
+            decorationsList = root["decorations"] as? List<*>
         )
     }
+
+    internal fun buildLevelData(
+        angleData: List<Double>,
+        settingsMap: Map<String, Any?>,
+        actionsList: List<*>?,
+        decorationsList: List<*>?
+    ): LevelData = LevelData(
+        angleData = angleData,
+        settings = parseSettings(settingsMap),
+        actions = parseActions(actionsList),
+        decorations = parseDecorations(decorationsList)
+    )
 
     private fun parseAngleData(angleData: Any?, pathData: String?): List<Double> {
         if (angleData is List<*>) {
@@ -99,10 +109,10 @@ object LevelParser {
         '!' to AngleEntry(999.0, true)
     )
 
-    private fun parseVector2(data: Any?): Vector2 {
-        val list = data as? List<*> ?: return Vector2.ZERO
-        val x = (list.getOrNull(0) as? Number)?.toDouble() ?: 0.0
-        val y = (list.getOrNull(1) as? Number)?.toDouble() ?: 0.0
+    private fun parseVector2(data: Any?, defaultX: Double = 0.0, defaultY: Double = 0.0): Vector2 {
+        val list = data as? List<*> ?: return Vector2(defaultX, defaultY)
+        val x = (list.getOrNull(0) as? Number)?.toDouble() ?: defaultX
+        val y = (list.getOrNull(1) as? Number)?.toDouble() ?: defaultY
         return Vector2(x, y)
     }
 
@@ -158,7 +168,7 @@ object LevelParser {
             defaultBGShapeColor = (map["defaultBGShapeColor"] as? String) ?: "ffffff",
             bgImage = (map["bgImage"] as? String) ?: "",
             bgImageColor = (map["bgImageColor"] as? String) ?: "ffffff",
-            parallax = parseVector2(map["parallax"]),
+            parallax = parseVector2(map["parallax"], defaultX = 100.0, defaultY = 100.0),
             bgDisplayMode = (map["bgDisplayMode"] as? String) ?: "FitToScreen",
             imageSmoothing = (map["imageSmoothing"] as? Boolean) ?: true,
             lockRot = (map["lockRot"] as? Boolean) ?: false,

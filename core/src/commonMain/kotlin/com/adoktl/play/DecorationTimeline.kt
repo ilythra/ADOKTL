@@ -15,7 +15,7 @@ enum class DecorationPlacement {
     LastPosition;
 
     companion object {
-        fun fromRaw(raw: Any?, fallback: DecorationPlacement = Tile): DecorationPlacement = when (raw) {
+        fun fromRaw(raw: Any?, fallback: DecorationPlacement = Global): DecorationPlacement = when (raw) {
             is String -> entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: fallback
             is Number -> entries.getOrNull(raw.toInt()) ?: fallback
             else -> fallback
@@ -291,12 +291,23 @@ class DecorationTimeline private constructor(
                 )
                 infosList.add(info)
 
-                val placement = DecorationPlacement.fromRaw(raw["relativeTo"], DecorationPlacement.Tile)
+                val placement = DecorationPlacement.fromRaw(raw["relativeTo"], DecorationPlacement.Global)
                 val (startX, startY) = startPosition(placement, posX, posY, floor, chart, tileSize)
                 val isCam = placement == DecorationPlacement.Camera || placement == DecorationPlacement.CameraAspect
                 val (pivX, pivY) = parseFloatPair(raw["pivotOffset"], 0f, 0f)
                 val (scX, scY) = parseFloatPair(raw["scale"], 100f, 100f)
-                val (parX, parY) = parseFloatPair(raw["parallax"], 0f, 0f)
+                val (parX, parY) = if (raw.containsKey("parallax") && raw["parallax"] != null) {
+                    parseFloatPair(raw["parallax"], 0f, 0f)
+                } else if (level.settings.version < 12 &&
+                    (action.eventType == "AddDecoration" || action.eventType == "AddText") &&
+                    raw.containsKey("depth")
+                ) {
+                    val d = (raw["depth"] as? Number)?.toInt() ?: 0
+                    val p = if (d == 1 || d == -1) 0f else d.toFloat()
+                    p to p
+                } else {
+                    0f to 0f
+                }
                 val (parOffX, parOffY) = if (parX != 0f || parY != 0f) {
                     parseFloatPair(raw["parallaxOffset"], 0f, 0f)
                 } else 0f to 0f
@@ -339,7 +350,11 @@ class DecorationTimeline private constructor(
                     initial[b + DecorationChannel.ColorA.ordinal] = ColorUtil.alpha(pCol)
                 }
                 initial[b + DecorationChannel.Image.ordinal] =
-                    if (kind == DecorationKind.Image) imgId(raw["decorationImage"] as? String).toFloat() else -1f
+                    if (kind == DecorationKind.Image) {
+                        val imgPath = (raw["decorationImage"] as? String)
+                            ?: if (action.eventType == "AddDecoration") (raw["decText"] as? String) else null
+                        imgId(imgPath).toFloat()
+                    } else -1f
                 initial[b + DecorationChannel.OriginalImage.ordinal] = -1f
                 if (kind == DecorationKind.Image) {
                     val (ow, oh) = parseFloatPair(raw["originalSize"], 0f, 0f)
@@ -373,7 +388,7 @@ class DecorationTimeline private constructor(
 
             val infos = infosList.toTypedArray()
             val curPlacement = Array(count) { i ->
-                DecorationPlacement.fromRaw(decorations[i].rawData["relativeTo"], DecorationPlacement.Tile)
+                DecorationPlacement.fromRaw(decorations[i].rawData["relativeTo"], DecorationPlacement.Global)
             }
             val floorTracks = Array<ObjectFloorTrack?>(count) { i ->
                 if (infos[i].kind == DecorationKind.Floor) {
@@ -393,7 +408,7 @@ class DecorationTimeline private constructor(
                 for (inst in expanded) {
                     val ev = inst.event
                     val start = max(inst.rawStartTime, 0.0)
-                    val durationBeats = (ev["duration"] as? Number)?.toDouble() ?: 0.0
+                    val durationBeats = (ev["duration"] as? Number)?.toDouble() ?: 1.0
                     val duration = if (inst.eventType == "SetText") 0.0 else max(0.0, durationBeats * inst.secPerBeat)
                     val ease = resolveEaseFunction(ev["ease"])
 
@@ -499,7 +514,7 @@ class DecorationTimeline private constructor(
         ) {
             val linear = resolveEaseFunction(null)
             val relativeUsed = isEventFieldSet(ev, "relativeTo")
-            val movement = DecorationPlacement.fromRaw(ev["relativeTo"], DecorationPlacement.LastPosition)
+            val movement = DecorationPlacement.fromRaw(ev["relativeTo"], DecorationPlacement.Global)
             val lastPos = movement == DecorationPlacement.LastPosition
 
             val positionUsed = isEventFieldSet(ev, "positionOffset")
@@ -650,8 +665,8 @@ class DecorationTimeline private constructor(
             var k = list.size - 1
             while (k >= 0 && list[k].start > t) k--
             if (k < 0) return initVal
-            // DOTween Kill(complete: true) snaps an earlier overlapping tween to its target.
-            return list[k].target
+            val from = if (k > 0) list[k - 1].target else initVal
+            return valueOf(list[k], from, t)
         }
 
         private fun valueOf(key: DecoFloatKey, from: Float, t: Double): Float {
