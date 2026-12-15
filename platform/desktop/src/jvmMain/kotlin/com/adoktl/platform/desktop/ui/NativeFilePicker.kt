@@ -13,8 +13,13 @@ import javax.swing.SwingUtilities
 
 /**
  * Opens the modern OS-native file picker via LWJGL Native File Dialog Extended
- * (Windows IFileOpenDialog, macOS NSOpenPanel, Linux XDG Portal/GTK3), falling
- * back to AWT FileDialog without a FilenameFilter hook if NFD is unavailable.
+ * (Windows IFileOpenDialog, Linux XDG Portal/GTK3), falling back to AWT
+ * FileDialog without a FilenameFilter hook if NFD is unavailable.
+ *
+ * macOS is the exception: NFD creates NSOpenPanel on the calling thread, which is
+ * not the AppKit main thread, and AppKit aborts the process with
+ * NSInternalInconsistencyException. AWT FileDialog is dispatched to the main
+ * thread by the JDK, so macOS always uses it.
  */
 object NativeFilePicker {
 
@@ -22,6 +27,9 @@ object NativeFilePicker {
 
     @Volatile
     private var lastDirectory: String? = null
+
+    private val isMac = System.getProperty("os.name")
+        ?.contains("Mac", ignoreCase = true) == true
 
     fun pickAdofaiFile(
         onSelected: (File) -> Unit,
@@ -31,11 +39,15 @@ object NativeFilePicker {
 
         Thread({
             try {
-                val chosen = try {
-                    openWithNfd(lastDirectory)
-                } catch (t: Throwable) {
-                    DebugLog.log("NFD picker unavailable, falling back to AWT FileDialog: ${t.message}")
+                val chosen = if (isMac) {
                     openWithAwtFallback(lastDirectory)
+                } else {
+                    try {
+                        openWithNfd(lastDirectory)
+                    } catch (t: Throwable) {
+                        DebugLog.log("NFD picker unavailable, falling back to AWT FileDialog: ${t.message}")
+                        openWithAwtFallback(lastDirectory)
+                    }
                 }
 
                 if (chosen != null) {
@@ -61,11 +73,15 @@ object NativeFilePicker {
 
         Thread({
             try {
-                val chosen = try {
-                    openResourceWithNfd(lastDirectory)
-                } catch (t: Throwable) {
-                    DebugLog.log("NFD picker unavailable, falling back to AWT FileDialog: ${t.message}")
+                val chosen = if (isMac) {
                     openResourceWithAwtFallback(lastDirectory)
+                } else {
+                    try {
+                        openResourceWithNfd(lastDirectory)
+                    } catch (t: Throwable) {
+                        DebugLog.log("NFD picker unavailable, falling back to AWT FileDialog: ${t.message}")
+                        openResourceWithAwtFallback(lastDirectory)
+                    }
                 }
 
                 if (chosen != null) {
@@ -171,7 +187,10 @@ object NativeFilePicker {
         if (!defaultDir.isNullOrBlank() && File(defaultDir).isDirectory) {
             dialog.directory = defaultDir
         }
-        dialog.file = "*.adofai;*.zip;*.ilytx"
+        // macOS treats the wildcard string as a default file name, so only set it elsewhere.
+        if (!isMac) {
+            dialog.file = "*.adofai;*.zip;*.ilytx"
+        }
         dialog.isVisible = true
         val fileName = dialog.file ?: return null
         val dir = dialog.directory ?: return File(fileName)
