@@ -467,10 +467,58 @@ jobs:
             Get-Content $_.FullName
           }
 
+  macos:
+    name: Build macOS (.dmg, base & full)
+    needs: [verify]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-release-macos-${{ hashFiles('**/*.gradle.kts', '**/libs.versions.toml', '**/gradle-wrapper.properties', 'buildSrc/**') }}
+          restore-keys: |
+            ${{ runner.os }}-release-macos-
+            ${{ runner.os }}-gradle-
+
+      - name: Build macOS base & full packages
+        run: |
+          RAW_TAG="${{ inputs.release_version || github.ref_name }}"
+          RAW_TAG="${RAW_TAG#v}"
+          chmod +x gradlew
+          mkdir -p release-out
+
+          for VARIANT in base full; do
+            rm -rf platform/desktop/build/compose/binaries/main-release
+            ./gradlew :platform:desktop:packageReleaseDmg -Padoktl.version="${RAW_TAG}" -Padoktl.variant="${VARIANT}" --stacktrace
+            DMG_FILE="$(find platform/desktop/build/compose/binaries/main-release -type f -name '*.dmg' | head -n 1)"
+            if [ -z "$DMG_FILE" ]; then
+              echo "::error::macOS .dmg package not found for $VARIANT!"
+              exit 1
+            fi
+            cp "$DMG_FILE" "release-out/adoktl-macos-arm64-${VARIANT}.dmg"
+          done
+          ls -lh release-out/
+
+      - name: Upload macOS release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle-macos
+          path: release-out/*
+          if-no-files-found: error
+
   release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [verify, android, jvm, linux, windows]
+    needs: [verify, android, jvm, linux, windows, macos]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -530,6 +578,9 @@ jobs:
             ### Windows & Linux Installers
             - **Windows x64**: `adoktl-windows-x64-full.msi`, `adoktl-windows-x64-full.zip`, `adoktl-windows-x64-base.msi`, `adoktl-windows-x64-base.zip`
             - **Linux amd64 / x64**: `adoktl-linux-amd64-full.deb`, `adoktl-linux-x64-full.tar.gz`, `adoktl-linux-amd64-base.deb`, `adoktl-linux-x64-base.tar.gz`
+
+            ### macOS Installer
+            - **macOS arm64 (.dmg)**: `adoktl-macos-arm64-full.dmg`, `adoktl-macos-arm64-base.dmg`
           generate_release_notes: true
           draft: false
           prerelease: ${{ steps.meta.outputs.prerelease }}
