@@ -67,6 +67,7 @@ fun GameViewport(
     val viewportFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(session) {
+        session.appSettings = appSettings
         session.start()
     }
     LaunchedEffect(appSettings) {

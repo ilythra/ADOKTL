@@ -66,12 +66,17 @@ kotlin {
                 implementation(kotlin("test"))
             }
         }
+        val jvmAndAndroidMain by creating {
+            dependsOn(commonMain)
+        }
         val androidMain by getting {
+            dependsOn(jvmAndAndroidMain)
             dependencies {
                 implementation(libs.tukaani.xz)
             }
         }
         val jvmMain by getting {
+            dependsOn(jvmAndAndroidMain)
             dependencies {
                 implementation(libs.tukaani.xz)
             }

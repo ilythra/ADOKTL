@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.adoktl.resources.ResourcePackManager
 import com.adoktl.settings.AppSettings
+import com.adoktl.settings.SettingsStore
 import com.adoktl.ui.i18n.LocalStrings
 import com.adoktl.ui.i18n.resolveStrings
 import com.adoktl.ui.screens.ResourceSetupScreen
@@ -91,7 +92,11 @@ fun ADOKTLApp(
         )
     }
     var recentResults by remember { mutableStateOf(listOf<FilePickResult>()) }
-    var appSettings by remember { mutableStateOf(AppSettings()) }
+    var appSettings by remember { mutableStateOf(SettingsStore.load()) }
+    fun updateSettings(updated: AppSettings) {
+        appSettings = updated
+        SettingsStore.save(updated)
+    }
     var internalShowSettings by remember { mutableStateOf(false) }
     val showSettings = settingsOpen ?: internalShowSettings
     fun setShowSettings(open: Boolean) {
@@ -171,7 +176,7 @@ fun ADOKTLApp(
                         if (!isReady) {
                             ResourceSetupScreen(
                                 languageSetting = appSettings.language,
-                                onLanguageChange = { appSettings = appSettings.copy(language = it) },
+                                onLanguageChange = { updateSettings(appSettings.copy(language = it)) },
                                 onRequestImportResource = { controller ->
                                     onPickResourceFile?.invoke { selectedPath ->
                                         controller.importLocalFile(selectedPath, strings.resourceInvalidError)
@@ -267,7 +272,7 @@ fun ADOKTLApp(
                     ) {
                         SettingsScreen(
                             settings = appSettings,
-                            onUpdateSettings = { updated -> appSettings = updated },
+                            onUpdateSettings = ::updateSettings,
                             onRequestImportResource = { controller ->
                                 onPickResourceFile?.invoke { selectedPath ->
                                     controller.importLocalFile(selectedPath, strings.resourceInvalidError)

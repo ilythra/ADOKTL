@@ -84,6 +84,7 @@ fun AndroidGameViewport(
     }
 
     LaunchedEffect(session) {
+        session.appSettings = appSettings
         session.start()
     }
     LaunchedEffect(appSettings) {

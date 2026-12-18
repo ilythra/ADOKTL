@@ -36,6 +36,7 @@ import com.adoktl.android.session.AndroidLevelSession
 import com.adoktl.android.session.AndroidSafResolver
 import com.adoktl.android.ui.AndroidGameViewport
 import com.adoktl.resources.ResourcePackManager
+import com.adoktl.settings.SettingsStore
 import com.adoktl.ui.ADOKTLApp
 import com.adoktl.ui.FilePickResult
 import com.adoktl.ui.LevelEntry
@@ -56,6 +57,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         AndroidI18nBridge.configure(this)
         ResourcePackManager.configure(this)
+        SettingsStore.configure(this)
 
         var initialFilePath: String? = null
         var initialTitle = ""

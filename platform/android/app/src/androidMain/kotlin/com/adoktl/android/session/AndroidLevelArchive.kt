@@ -3,6 +3,9 @@ package com.adoktl.android.session
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.adoktl.level.CompatZipArchive
+import com.adoktl.level.CompatZipEntry
+import com.adoktl.level.CompatZipHandle
 import com.adoktl.level.IlybinParser
 import com.adoktl.level.LevelData
 import com.adoktl.level.LevelParser
@@ -15,9 +18,6 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
-import java.nio.charset.Charset
-import java.util.zip.ZipEntry
-import java.util.zip.ZipFile
 
 /**
  * Android importer for SAF content URIs, `.adofai`, `.zip` (multi-chart selection),
@@ -39,10 +39,10 @@ object AndroidLevelArchive {
         val allFileNames: List<String>,
         val normalizedToRawName: Map<String, String>,
         val tempDir: File,
-        private val zipFile: ZipFile
+        private val zipHandle: CompatZipHandle
     ) : AutoCloseable {
         override fun close() {
-            zipFile.close()
+            zipHandle.close()
         }
     }
 
@@ -104,11 +104,9 @@ object AndroidLevelArchive {
     }
 
     fun inspectZipLevels(file: File): List<ZipLevelChoice> {
-        openZipWithCharsetFallback(file).use { zip ->
+        CompatZipArchive.open(file).use { zip ->
             val out = ArrayList<ZipLevelChoice>()
-            val entries = zip.entries()
-            while (entries.hasMoreElements()) {
-                val e = entries.nextElement()
+            for (e in zip.entries) {
                 if (e.isDirectory) continue
                 val norm = e.name.replace('\\', '/')
                 if (isIgnoredMetadataEntry(norm)) continue
@@ -122,17 +120,12 @@ object AndroidLevelArchive {
     }
 
     fun openZipChart(context: Context, file: File, targetEntryPath: String?): ZipSessionContext {
-        val zip = openZipWithCharsetFallback(file)
+        val zip = CompatZipArchive.open(file)
         try {
-            val allEntries = ArrayList<ZipEntry>()
-            val en = zip.entries()
-            while (en.hasMoreElements()) {
-                val e = en.nextElement()
-                if (!e.isDirectory && !isIgnoredMetadataEntry(e.name.replace('\\', '/'))) {
-                    allEntries.add(e)
-                }
+            val allEntries = zip.entries.filter { e ->
+                !e.isDirectory && !isIgnoredMetadataEntry(e.name.replace('\\', '/'))
             }
-            val chosen: ZipEntry = if (!targetEntryPath.isNullOrBlank()) {
+            val chosen: CompatZipEntry = if (!targetEntryPath.isNullOrBlank()) {
                 val targetNorm = targetEntryPath.replace('\\', '/')
                 allEntries.firstOrNull { it.name == targetEntryPath }
                     ?: allEntries.firstOrNull { it.name.replace('\\', '/').equals(targetNorm, ignoreCase = true) }
@@ -159,7 +152,7 @@ object AndroidLevelArchive {
                 allFileNames = allEntries.map { it.name.replace('\\', '/') },
                 normalizedToRawName = normToRaw,
                 tempDir = tempDir,
-                zipFile = zip
+                zipHandle = zip
             )
         } catch (t: Throwable) {
             try { zip.close() } catch (_: Throwable) {}
@@ -176,7 +169,7 @@ object AndroidLevelArchive {
             songTitle = settings.song.trim()
         ) ?: return null
 
-        openZipWithCharsetFallback(zipRawFile).use { zip ->
+        CompatZipArchive.open(zipRawFile).use { zip ->
             val rawName = ctx.normalizedToRawName[pickedEntry] ?: pickedEntry
             val ze = zip.getEntry(rawName) ?: findEntryCaseInsensitive(zip, pickedEntry) ?: return null
             val ext = pickedEntry.substringAfterLast('.', "").lowercase()
@@ -197,7 +190,7 @@ object AndroidLevelArchive {
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
     ) {
         if (imagePaths.isEmpty()) return
-        openZipWithCharsetFallback(zipRawFile).use { zip ->
+        CompatZipArchive.open(zipRawFile).use { zip ->
             val total = imagePaths.size
             val extractedTargets = HashMap<String, File>()
             for ((index, rawPath) in imagePaths.withIndex()) {
@@ -421,29 +414,9 @@ object AndroidLevelArchive {
         return if (parts.isEmpty()) "asset" else parts.joinToString("/")
     }
 
-    private fun findEntryCaseInsensitive(zip: ZipFile, normalizedName: String): ZipEntry? {
+    private fun findEntryCaseInsensitive(zip: CompatZipHandle, normalizedName: String): CompatZipEntry? {
         zip.getEntry(normalizedName)?.let { return it }
-        val en = zip.entries()
-        while (en.hasMoreElements()) {
-            val e = en.nextElement()
-            if (e.name.replace('\\', '/').equals(normalizedName, ignoreCase = true)) return e
-        }
-        return null
-    }
-
-    private fun openZipWithCharsetFallback(file: File): ZipFile {
-        val candidates = listOf(Charsets.UTF_8, runCatching { Charset.forName("GBK") }.getOrNull(), Charset.defaultCharset())
-            .filterNotNull()
-            .distinct()
-        var lastErr: Throwable? = null
-        for (cs in candidates) {
-            try {
-                return ZipFile(file, cs)
-            } catch (e: IllegalArgumentException) {
-                lastErr = e
-            }
-        }
-        throw lastErr ?: IllegalArgumentException("Failed to open ZIP: ${file.name}")
+        return zip.entries.firstOrNull { it.name.replace('\\', '/').equals(normalizedName, ignoreCase = true) }
     }
 
     private fun readFullyOrEof(input: InputStream, buf: ByteArray): Boolean {
