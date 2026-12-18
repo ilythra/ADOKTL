@@ -246,6 +246,40 @@ tasks.withType<Test>().configureEach {
 group = "com.adoktl"
 version = parsedVersion.coreVersion
 
+tasks.matching { it.name == "run" && it is JavaExec }.configureEach {
+    val rootPath = rootProject.projectDir.toPath().normalize()
+    val snapshotsRoot = layout.buildDirectory.dir("run-snapshots")
+    val objectFactory = project.objects
+    doFirst {
+        val exec = this as JavaExec
+        val baseDir = snapshotsRoot.get().asFile
+        if (baseDir.isDirectory) {
+            baseDir.listFiles()?.forEach { oldDir ->
+                if (oldDir.isDirectory) {
+                    runCatching { oldDir.deleteRecursively() }
+                }
+            }
+        }
+        val launchDir = File(baseDir, "launch-${System.nanoTime()}").apply { mkdirs() }
+        var idx = 0
+        val isolated = exec.classpath.files.mapNotNull { entry ->
+            if (!entry.exists()) return@mapNotNull null
+            if (entry.toPath().normalize().startsWith(rootPath)) {
+                val target = File(launchDir, "${idx++}-${entry.name}")
+                if (entry.isDirectory) {
+                    entry.copyRecursively(target, overwrite = true)
+                } else {
+                    entry.copyTo(target, overwrite = true)
+                }
+                target
+            } else {
+                entry
+            }
+        }
+        exec.classpath = objectFactory.fileCollection().from(isolated)
+    }
+}
+
 tasks.register<JavaExec>("runDebugCore") {
     group = "verification"
     mainClass.set("com.adoktl.platform.desktop.DebugCoreKt")
