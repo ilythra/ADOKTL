@@ -1,8 +1,10 @@
 package com.adoktl.resources
 
 import android.content.Context
+import android.content.res.Configuration
 import android.net.Uri
 import com.adoktl.version.BuildVersion
+import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -132,7 +134,13 @@ actual object ResourcePackManager {
 
     actual fun loadI18nStrings(languageFolder: String): Map<String, String> {
         initializeIfNeeded()
-        val xml = readTextAsset("i18n/$languageFolder/strings.xml") ?: return emptyMap()
+        val normFolder = normalizeRel(languageFolder) ?: return emptyMap()
+        val extDir = externalExtractedDir()
+        if (hasValidAssets(extDir)) {
+            val f = File(extDir, "i18n/$normFolder/strings.xml")
+            return if (f.isFile) XmlStringsParser.parse(f.readText(Charsets.UTF_8)) else emptyMap()
+        }
+        val xml = readTextAsset("i18n/$normFolder/strings.xml") ?: return emptyMap()
         return XmlStringsParser.parse(xml)
     }
 
@@ -343,13 +351,69 @@ actual object ResourcePackManager {
         }
         val ver = activeDir?.let { parseManifestVersion(File(it, "manifest.json")) } ?: ""
         val count = activeDir?.walkTopDown()?.count { it.isFile && !it.name.startsWith(".") } ?: 0
+        val langs = discoverAvailableLanguagesLocked(ctx, source, activeDir)
         return ResourcePackState(
             source = source,
             versionTag = ver,
             hasBundledFallback = hasBundled,
             hasExternalOverride = hasExternal,
-            activeFileCount = count
+            activeFileCount = count,
+            availableLanguages = langs
         )
+    }
+
+    private fun discoverAvailableLanguagesLocked(
+        ctx: Context,
+        source: ResourceSource,
+        activeDir: File?
+    ): List<String> {
+        if (source == ResourceSource.NONE) return emptyList()
+        val discovered = LinkedHashSet<String>()
+        val i18nDir = activeDir?.let { File(it, "i18n") }
+        if (i18nDir != null && i18nDir.isDirectory) {
+            i18nDir.listFiles()
+                ?.filter { it.isDirectory && File(it, "strings.xml").isFile }
+                ?.mapNotNullTo(discovered) { I18nLocaleFolders.folderToLanguageTag(it.name) }
+        }
+        if (source == ResourceSource.BUNDLED) {
+            val apkFolders = runCatching { ctx.assets.list("i18n") }.getOrNull()
+            apkFolders?.forEach { folder ->
+                val hasStrings = runCatching {
+                    ctx.assets.open("i18n/$folder/strings.xml").close()
+                    true
+                }.getOrDefault(false)
+                if (hasStrings) {
+                    I18nLocaleFolders.folderToLanguageTag(folder)?.let { discovered.add(it) }
+                }
+            }
+            if (discovered.isEmpty()) {
+                discovered.addAll(detectArscLanguages(ctx))
+            }
+        }
+        return I18nLocaleFolders.sortLanguageTags(discovered)
+    }
+
+    private fun detectArscLanguages(ctx: Context): List<String> {
+        val pkg = ctx.packageName
+        val probeId = ctx.resources.getIdentifier("section_rendering", "string", pkg)
+        if (probeId == 0) return emptyList()
+        val enCfg = Configuration(ctx.resources.configuration).apply { setLocale(Locale.ENGLISH) }
+        val enText = runCatching { ctx.createConfigurationContext(enCfg).resources.getString(probeId) }.getOrNull()
+            ?: return emptyList()
+        val langs = LinkedHashSet<String>()
+        langs.add("en")
+        for (rawTag in ctx.assets.locales) {
+            if (rawTag.isNullOrBlank()) continue
+            val norm = I18nLocaleFolders.normalizeLanguageTag(rawTag)
+            if (norm == "en") continue
+            val loc = Locale.forLanguageTag(norm)
+            val cfg = Configuration(ctx.resources.configuration).apply { setLocale(loc) }
+            val text = runCatching { ctx.createConfigurationContext(cfg).resources.getString(probeId) }.getOrNull()
+            if (text != null && text != enText) {
+                langs.add(norm)
+            }
+        }
+        return langs.toList()
     }
 
     private fun parseManifestVersion(manifest: File): String {

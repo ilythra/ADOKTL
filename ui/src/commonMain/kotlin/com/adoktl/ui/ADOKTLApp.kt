@@ -145,7 +145,7 @@ fun ADOKTLApp(
     gameControls.onOpenLevel = openLevelAction
 
     val strings = remember(appSettings.language, resourceState) {
-        resolveStrings(appSettings.language)
+        resolveStrings(appSettings.language, resourceState.availableLanguages)
     }
 
     CompositionLocalProvider(LocalStrings provides strings) {

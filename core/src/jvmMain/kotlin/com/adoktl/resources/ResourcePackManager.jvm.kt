@@ -134,14 +134,26 @@ actual object ResourcePackManager {
 
     actual fun loadI18nStrings(languageFolder: String): Map<String, String> {
         initializeIfNeeded()
-        val rel = "i18n/$languageFolder/strings.xml"
-        val xml = readTextAsset(rel)
-            ?: testI18nDir()?.let { dir ->
-                val f = File(dir, "$languageFolder/strings.xml")
-                if (f.isFile) f.readText(Charsets.UTF_8) else null
-            }
-            ?: return emptyMap()
-        return XmlStringsParser.parse(xml)
+        val normFolder = normalizeRel(languageFolder) ?: return emptyMap()
+        val extDir = externalExtractedDir()
+        if (hasValidAssets(extDir)) {
+            val f = File(extDir, "i18n/$normFolder/strings.xml")
+            return if (f.isFile) XmlStringsParser.parse(f.readText(Charsets.UTF_8)) else emptyMap()
+        }
+        val bundledDir = bundledExtractedDir()
+        if (hasValidAssets(bundledDir)) {
+            val f = File(bundledDir, "i18n/$normFolder/strings.xml")
+            if (f.isFile) return XmlStringsParser.parse(f.readText(Charsets.UTF_8))
+        }
+        testAssetsDir()?.let { td ->
+            val f = File(td, "i18n/$normFolder/strings.xml")
+            if (f.isFile) return XmlStringsParser.parse(f.readText(Charsets.UTF_8))
+        }
+        testI18nDir()?.let { dir ->
+            val f = File(dir, "$normFolder/strings.xml")
+            if (f.isFile) return XmlStringsParser.parse(f.readText(Charsets.UTF_8))
+        }
+        return emptyMap()
     }
 
     actual fun installFromLocalPath(path: String): ResourcePackState {
@@ -336,13 +348,32 @@ actual object ResourcePackManager {
         }
         val ver = activeDir?.let { parseManifestVersion(File(it, "manifest.json")) } ?: ""
         val count = activeDir?.walkTopDown()?.count { it.isFile && !it.name.startsWith(".") } ?: 0
+        val langs = discoverAvailableLanguagesLocked(source, activeDir)
         return ResourcePackState(
             source = source,
             versionTag = ver,
             hasBundledFallback = hasBundled,
             hasExternalOverride = hasExternal,
-            activeFileCount = count
+            activeFileCount = count,
+            availableLanguages = langs
         )
+    }
+
+    private fun discoverAvailableLanguagesLocked(source: ResourceSource, activeDir: File?): List<String> {
+        val i18nDir = when (source) {
+            ResourceSource.EXTERNAL, ResourceSource.BUNDLED -> activeDir?.let { File(it, "i18n") }
+            ResourceSource.TEST_DIR -> {
+                val sub = activeDir?.let { File(it, "i18n") }
+                if (sub != null && sub.isDirectory) sub else testI18nDir()
+            }
+            ResourceSource.NONE -> null
+        }
+        if (i18nDir == null || !i18nDir.isDirectory) return emptyList()
+        val tags = i18nDir.listFiles()
+            ?.filter { it.isDirectory && File(it, "strings.xml").isFile }
+            ?.mapNotNull { I18nLocaleFolders.folderToLanguageTag(it.name) }
+            ?: emptyList()
+        return I18nLocaleFolders.sortLanguageTags(tags)
     }
 
     private fun parseManifestVersion(manifest: File): String {

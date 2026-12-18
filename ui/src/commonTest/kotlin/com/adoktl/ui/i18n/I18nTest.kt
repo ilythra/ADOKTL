@@ -48,5 +48,12 @@ class I18nTest {
         val auto = resolveStrings("auto")
         assertTrue(auto.languageCode == "en" || auto.languageCode == "zh-CN")
         assertTrue(auto.appTitle.isNotBlank())
+
+        // Falls back to an available language when the pack only ships a subset
+        val onlyEn = resolveStrings("zh-CN", availableLanguages = listOf("en"))
+        assertEquals("en", onlyEn.languageCode)
+        assertEquals("Settings", onlyEn.settings)
+        assertEquals("zh-CN", matchAvailableLanguage("zh-HK", listOf("en", "zh-CN")))
+        assertEquals("ja", matchAvailableLanguage("ja-JP", listOf("en", "zh-CN", "ja")))
     }
 }

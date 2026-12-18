@@ -2,6 +2,7 @@ package com.adoktl.ui.i18n
 
 import android.content.Context
 import android.content.res.Configuration
+import com.adoktl.resources.I18nLocaleFolders
 import com.adoktl.resources.ResourcePackManager
 import com.adoktl.resources.ResourceSource
 import java.util.Locale
@@ -18,20 +19,22 @@ object AndroidI18nBridge {
 }
 
 actual fun loadFullStringsForLanguage(resolvedLanguageCode: String): Map<String, String> {
-    val isZh = resolvedLanguageCode.startsWith("zh", ignoreCase = true)
-    val folder = if (isZh) "values-zh-rCN" else "values"
+    val folders = I18nLocaleFolders.foldersForLanguageTag(resolvedLanguageCode)
 
     // External `.adoktl.xz` override always takes highest priority if installed
     val state = ResourcePackManager.state.value
     if (state.hasExternalOverride || state.source == ResourceSource.EXTERNAL) {
-        val extMap = ResourcePackManager.loadI18nStrings(folder)
-        if (extMap.isNotEmpty()) return extMap
+        for (folder in folders) {
+            val extMap = ResourcePackManager.loadI18nStrings(folder)
+            if (extMap.isNotEmpty()) return extMap
+        }
+        return ResourcePackManager.loadI18nStrings("values")
     }
 
     // Read compiled strings from Android resources.arsc (supports XAPK language splits natively)
     val ctx = AndroidI18nBridge.contextOrNull()
     if (ctx != null) {
-        val localizedCtx = createLocaleContext(ctx, isZh)
+        val localizedCtx = createLocaleContext(ctx, resolvedLanguageCode)
         val res = localizedCtx.resources
         val pkg = localizedCtx.packageName
         val map = LinkedHashMap<String, String>(ALL_UI_STRING_KEYS.size)
@@ -45,11 +48,20 @@ actual fun loadFullStringsForLanguage(resolvedLanguageCode: String): Map<String,
     }
 
     // Fallback to i18n bundled inside `.adoktl.xz`
-    return ResourcePackManager.loadI18nStrings(folder)
+    for (folder in folders) {
+        val loaded = ResourcePackManager.loadI18nStrings(folder)
+        if (loaded.isNotEmpty()) return loaded
+    }
+    return ResourcePackManager.loadI18nStrings("values")
 }
 
-private fun createLocaleContext(ctx: Context, isZh: Boolean): Context {
-    val locale = if (isZh) Locale.SIMPLIFIED_CHINESE else Locale.ENGLISH
+private fun createLocaleContext(ctx: Context, languageCode: String): Context {
+    val norm = I18nLocaleFolders.normalizeLanguageTag(languageCode)
+    val locale = when {
+        norm.equals("zh-CN", ignoreCase = true) -> Locale.SIMPLIFIED_CHINESE
+        norm.equals("en", ignoreCase = true) -> Locale.ENGLISH
+        else -> Locale.forLanguageTag(norm)
+    }
     val config = Configuration(ctx.resources.configuration)
     config.setLocale(locale)
     return ctx.createConfigurationContext(config)

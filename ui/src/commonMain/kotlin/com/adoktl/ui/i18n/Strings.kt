@@ -1,9 +1,12 @@
 package com.adoktl.ui.i18n
 
 import androidx.compose.runtime.staticCompositionLocalOf
+import com.adoktl.resources.I18nLocaleFolders
 import com.adoktl.resources.XmlStringsParser
 
 expect fun systemLanguageTag(): String
+
+expect fun languageNativeDisplayName(languageTag: String): String
 
 expect fun loadFullStringsForLanguage(resolvedLanguageCode: String): Map<String, String>
 
@@ -507,18 +510,45 @@ data class Strings(
     }
 }
 
-fun resolveStrings(languageCode: String?): Strings {
-    val resolved = when (AppLanguage.fromCode(languageCode)) {
-        AppLanguage.AUTO -> AppLanguage.fromCode(systemLanguageTag())
-        AppLanguage.EN -> AppLanguage.EN
-        AppLanguage.ZH_CN -> AppLanguage.ZH_CN
+fun Strings.languageDisplayName(tag: String): String {
+    val norm = I18nLocaleFolders.normalizeLanguageTag(tag)
+    return when {
+        norm.equals("auto", ignoreCase = true) -> langAuto
+        norm == "en" -> langEnglish
+        norm == "zh-CN" -> langChinese
+        else -> languageNativeDisplayName(norm).ifBlank { norm }
     }
-    val bootstrapMap = when (resolved) {
-        AppLanguage.ZH_CN -> BootstrapStrings.zhCn
-        AppLanguage.EN, AppLanguage.AUTO -> BootstrapStrings.en
+}
+
+fun matchAvailableLanguage(requestedCode: String, availableLanguages: List<String>): String {
+    val norm = I18nLocaleFolders.normalizeLanguageTag(requestedCode)
+    if (availableLanguages.isEmpty()) return norm
+    availableLanguages.firstOrNull { it.equals(norm, ignoreCase = true) }?.let { return it }
+    val primaryLang = norm.substringBefore('-').lowercase()
+    availableLanguages.firstOrNull {
+        it.substringBefore('-').equals(primaryLang, ignoreCase = true)
+    }?.let { return it }
+    return availableLanguages.firstOrNull { it.equals("en", ignoreCase = true) }
+        ?: availableLanguages.first()
+}
+
+fun resolveStrings(
+    languageCode: String?,
+    availableLanguages: List<String> = emptyList()
+): Strings {
+    val requested = if (languageCode.isNullOrBlank() || languageCode.equals("auto", ignoreCase = true)) {
+        I18nLocaleFolders.normalizeLanguageTag(systemLanguageTag())
+    } else {
+        I18nLocaleFolders.normalizeLanguageTag(languageCode)
     }
-    val fullMap = loadFullStringsForLanguage(resolved.code)
-    return Strings.fromMaps(resolved.code, bootstrapMap, fullMap)
+    val effectiveCode = matchAvailableLanguage(requested, availableLanguages)
+    val bootstrapMap = if (effectiveCode.startsWith("zh", ignoreCase = true)) {
+        BootstrapStrings.zhCn
+    } else {
+        BootstrapStrings.en
+    }
+    val fullMap = loadFullStringsForLanguage(effectiveCode)
+    return Strings.fromMaps(effectiveCode, bootstrapMap, fullMap)
 }
 
 val EnStrings: Strings get() = resolveStrings("en")

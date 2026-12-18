@@ -85,6 +85,8 @@ import com.adoktl.ui.components.MaterialChoiceChips
 import com.adoktl.ui.components.PresetThemeSwatch
 import com.adoktl.ui.components.switchItem
 import com.adoktl.ui.i18n.LocalStrings
+import com.adoktl.ui.i18n.languageDisplayName
+import com.adoktl.ui.i18n.matchAvailableLanguage
 import com.adoktl.ui.theme.AdoktlColors
 import com.adoktl.ui.theme.ThemePreset
 import com.adoktl.ui.theme.supportsDynamicColor
@@ -141,10 +143,26 @@ fun SettingsScreen(
         SettingsPage.ABOUT -> strings.sectionAbout
     }
 
-    val languageSummary = when (settings.language.lowercase()) {
-        "en" -> strings.langEnglish
-        "zh-cn", "zh" -> strings.langChinese
-        else -> strings.langAuto
+    val availableLanguages = remember(resourceState) {
+        if (resourceState.isReady) resourceState.availableLanguages else listOf("en", "zh-CN")
+    }
+    val selectedLanguageOption = if (settings.language.equals("auto", ignoreCase = true)) {
+        "auto"
+    } else {
+        matchAvailableLanguage(settings.language, availableLanguages)
+    }
+    val languageOptions = remember(availableLanguages, strings) {
+        buildList {
+            add("auto" to strings.langAuto)
+            availableLanguages.forEach { code ->
+                add(code to strings.languageDisplayName(code))
+            }
+        }
+    }
+    val languageSummary = if (selectedLanguageOption == "auto") {
+        strings.langAuto
+    } else {
+        strings.languageDisplayName(selectedLanguageOption)
     }
     val colorModeSummary = when (settings.colorMode.lowercase()) {
         "light" -> strings.colorModeLight
@@ -394,15 +412,19 @@ fun SettingsScreen(
                                         leadingContent = { CardGroupIcon(Icons.Default.Language, containerColor = badgeBg, contentColor = badgeFg) },
                                         headlineContent = { Text(strings.languageLabel) }
                                     ) {
-                                        ConnectedSegmentedButtons(
-                                            options = listOf(
-                                                "auto" to strings.langAuto,
-                                                "en" to strings.langEnglish,
-                                                "zh-CN" to strings.langChinese
-                                            ),
-                                            selected = settings.language,
-                                            onSelect = { onUpdateSettings(settings.copy(language = it)) }
-                                        )
+                                        if (languageOptions.size <= 3) {
+                                            ConnectedSegmentedButtons(
+                                                options = languageOptions,
+                                                selected = selectedLanguageOption,
+                                                onSelect = { onUpdateSettings(settings.copy(language = it)) }
+                                            )
+                                        } else {
+                                            MaterialChoiceChips(
+                                                options = languageOptions,
+                                                selected = selectedLanguageOption,
+                                                onSelect = { onUpdateSettings(settings.copy(language = it)) }
+                                            )
+                                        }
                                     }
                                     formItem(
                                         leadingContent = { CardGroupIcon(Icons.Default.DarkMode, containerColor = badgeBg, contentColor = badgeFg) },

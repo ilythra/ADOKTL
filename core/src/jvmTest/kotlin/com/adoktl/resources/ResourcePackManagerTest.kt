@@ -55,8 +55,26 @@ class ResourcePackManagerTest {
             assertTrue(installed.isReady)
             assertEquals(ResourceSource.EXTERNAL, installed.source)
             assertEquals("2.6.5-beta2", installed.versionTag)
+            assertEquals(listOf("zh-CN"), installed.availableLanguages)
             assertContentEquals(redBytes, ResourcePackManager.openAssetBytes("assets/planets/planet_red.png"))
             assertEquals("测试打开谱面", ResourcePackManager.loadI18nStrings("values-zh-rCN")["open_level"])
+            assertTrue(ResourcePackManager.loadI18nStrings("values").isEmpty())
+
+            val multiLangArchive = File(tempRoot, "multi_lang_pack.adoktl.xz")
+            writeTarXz(
+                multiLangArchive,
+                listOf(
+                    "manifest.json" to manifest,
+                    "assets/planets/planet_red.png" to redBytes,
+                    "assets/planets/planet_blue.png" to blueBytes,
+                    "i18n/values/strings.xml" to """<resources><string name="open_level">Open Level</string></resources>""".toByteArray(),
+                    "i18n/values-zh-rCN/strings.xml" to zhXml,
+                    "i18n/values-ja/strings.xml" to """<resources><string name="open_level">譜面を開く</string></resources>""".toByteArray()
+                )
+            )
+            val multiInstalled = ResourcePackManager.installFromLocalPath(multiLangArchive.absolutePath)
+            assertEquals(listOf("en", "zh-CN", "ja"), multiInstalled.availableLanguages)
+            assertEquals("譜面を開く", ResourcePackManager.loadI18nStrings("values-ja")["open_level"])
 
             val cleared = ResourcePackManager.clearExternalOverride()
             assertFalse(cleared.hasExternalOverride)
