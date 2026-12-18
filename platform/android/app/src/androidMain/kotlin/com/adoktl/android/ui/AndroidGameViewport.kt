@@ -63,6 +63,8 @@ fun AndroidGameViewport(
 ) {
     val strings = LocalStrings.current
     val loadState by session.loadState.collectAsState()
+    val isLoadingVisible = loadState.visible
+    val isReady by session.isReady.collectAsState()
     val hudState by session.hudState.collectAsState()
     var glSurfaceView by remember(session) { mutableStateOf<GLSurfaceView?>(null) }
     var viewportHeightPx by remember { mutableIntStateOf(1) }
@@ -122,7 +124,7 @@ fun AndroidGameViewport(
                 .background(Color.Black)
                 .pointerInput(session, hudState.state, hudState.manualMode, viewportHeightPx) {
                     detectTransformGestures { _, pan, zoom, _ ->
-                        if (!session.ready || overlayBlocking || loadState.visible) return@detectTransformGestures
+                        if (!isReady || overlayBlocking || isLoadingVisible) return@detectTransformGestures
                         if (hudState.state != PlayState.PLAYING) {
                             if (pan.x != 0f || pan.y != 0f) {
                                 session.panPreview(pan.x, pan.y, viewportHeightPx)
@@ -136,7 +138,7 @@ fun AndroidGameViewport(
                 .pointerInput(session, hudState.state, hudState.manualMode) {
                     detectTapGestures(
                         onTap = {
-                            if (!session.ready || overlayBlocking || loadState.visible) return@detectTapGestures
+                            if (!isReady || overlayBlocking || isLoadingVisible) return@detectTapGestures
                             if (hudState.state == PlayState.PLAYING && hudState.manualMode) {
                                 session.onManualHit()
                             } else {
@@ -144,7 +146,7 @@ fun AndroidGameViewport(
                             }
                         },
                         onDoubleTap = {
-                            if (!session.ready || overlayBlocking || loadState.visible) return@detectTapGestures
+                            if (!isReady || overlayBlocking || isLoadingVisible) return@detectTapGestures
                             if (hudState.state != PlayState.PLAYING) {
                                 session.resetPreviewCamera()
                             }
@@ -153,7 +155,7 @@ fun AndroidGameViewport(
                 },
             contentAlignment = Alignment.Center
         ) {
-            val showSurfaceFull = session.ready && !loadState.visible && !overlayBlocking
+            val showSurfaceFull = isReady && !isLoadingVisible && !overlayBlocking
             val surfaceModifier = when {
                 !showSurfaceFull -> Modifier.size(1.dp).align(Alignment.BottomEnd)
                 isFullscreen -> Modifier.fillMaxSize()
@@ -199,7 +201,7 @@ fun AndroidGameViewport(
                 }
             }
 
-            if (loadState.visible) {
+            if (isLoadingVisible) {
                 LevelLoadingDialog(
                     state = loadState,
                     onDismissError = onBack,
@@ -215,7 +217,7 @@ fun AndroidGameViewport(
             }
         }
 
-        if (showTimeline && session.ready && !isFullscreen) {
+        if (showTimeline && isReady && !isFullscreen) {
             TimelinePanel(
                 overview = session.timelineOverview,
                 waveformPeaks = session.waveformPeaks,

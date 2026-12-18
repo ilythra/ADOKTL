@@ -93,6 +93,8 @@ class LevelSession(
 
     @Volatile var ready: Boolean = false
         private set
+    private val _isReady = MutableStateFlow(false)
+    val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
 
     private var canvas: GameCanvas? = null
     private var renderer: SceneRenderer? = null
@@ -569,6 +571,7 @@ class LevelSession(
             }
             running = true
             ready = true
+            _isReady.value = true
             _loadState.value = LevelLoadState(
                 visible = true,
                 progress = 0.95f,

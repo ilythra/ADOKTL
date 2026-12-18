@@ -69,6 +69,8 @@ fun GameViewport(
     onBack: () -> Unit = {}
 ) {
     val loadState by session.loadState.collectAsState()
+    val isLoadingVisible = loadState.visible
+    val isReady by session.isReady.collectAsState()
     val hudState by session.hudState.collectAsState()
     val viewportFocusRequester = remember { FocusRequester() }
     val panelHolder = remember { arrayOfNulls<JPanel>(1) }
@@ -109,13 +111,13 @@ fun GameViewport(
     }
     LaunchedEffect(overlayBlocking) {
         session.setViewportVisible(!overlayBlocking)
-        if (!overlayBlocking && session.ready) {
+        if (!overlayBlocking && isReady) {
             try { viewportFocusRequester.requestFocus() } catch (_: Exception) {}
             session.focusViewport()
         }
     }
-    LaunchedEffect(isFullscreen, session.ready) {
-        if (session.ready && !overlayBlocking) {
+    LaunchedEffect(isFullscreen, isReady) {
+        if (isReady && !overlayBlocking) {
             try { viewportFocusRequester.requestFocus() } catch (_: Exception) {}
             session.focusViewport()
         }
@@ -131,7 +133,7 @@ fun GameViewport(
                 if (event.type != KeyEventType.KeyDown) {
                     return@onPreviewKeyEvent false
                 }
-                if (!session.ready) {
+                if (!isReady) {
                     return@onPreviewKeyEvent false
                 }
                 when (event.key) {
@@ -182,7 +184,7 @@ fun GameViewport(
                 .background(Color.Black),
             contentAlignment = Alignment.Center
         ) {
-            val showCanvasFull = session.ready && !loadState.visible && !overlayBlocking
+            val showCanvasFull = isReady && !isLoadingVisible && !overlayBlocking
             val canvasModifier = when {
                 overlayBlocking -> Modifier.size(0.dp)
                 !showCanvasFull -> Modifier.size(1.dp).align(Alignment.BottomEnd)
@@ -203,7 +205,7 @@ fun GameViewport(
                         isVisible = vis
                         canvas.isVisible = vis
                         canvas.isFocusable = showCanvasFull
-                        if (session.ready) session.startRenderLoop()
+                        if (isReady) session.startRenderLoop()
                     }
                 },
                 update = { panel ->
@@ -226,11 +228,11 @@ fun GameViewport(
                             SwingUtilities.getWindowAncestor(panel)?.repaint()
                         }
                     }
-                    if (session.ready) session.startRenderLoop()
+                    if (isReady) session.startRenderLoop()
                 },
                 modifier = canvasModifier
             )
-            if (loadState.visible) {
+            if (isLoadingVisible) {
                 LevelLoadingDialog(
                     state = loadState,
                     onDismissError = onBack,
@@ -247,7 +249,7 @@ fun GameViewport(
         }
 
         // Integrated Bottom NLE Timeline Dock
-        if (showTimeline && session.ready && !isFullscreen) {
+        if (showTimeline && isReady && !isFullscreen) {
             TimelinePanel(
                 overview = session.timelineOverview,
                 waveformPeaks = session.waveformPeaks,

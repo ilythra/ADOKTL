@@ -36,10 +36,7 @@ actual fun rememberPlatformFontFamily(): FontFamily {
     return remember(assets) {
         runCatching {
             FontFamily(
-                Font(path = "fonts/suit_regular.ttf", assetManager = assets, weight = FontWeight.Normal),
-                Font(path = "fonts/suit_medium.ttf", assetManager = assets, weight = FontWeight.Medium),
-                Font(path = "fonts/suit_semibold.ttf", assetManager = assets, weight = FontWeight.SemiBold),
-                Font(path = "fonts/suit_bold.ttf", assetManager = assets, weight = FontWeight.Bold)
+                Font(path = "fonts/suit_regular.ttf", assetManager = assets, weight = FontWeight.Normal)
             )
         }.getOrDefault(FontFamily.Default)
     }

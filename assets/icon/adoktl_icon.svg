@@ -14,10 +14,6 @@
   
   <rect width="512" height="512" rx="112" fill="url(#bg)" />
 
-  
-  <line x1="153" y1="148" x2="153" y2="364" stroke="url(#ktl)" stroke-width="44" stroke-linecap="round" />
-
-  
   <path d="M321 148 L213 256 L321 364" fill="none" stroke="url(#ktl)" stroke-width="44" stroke-linecap="round" stroke-linejoin="round" />
 
   

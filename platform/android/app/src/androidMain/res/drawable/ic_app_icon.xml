@@ -19,23 +19,6 @@
         </aapt:attr>
     </path>
     <path
-        android:pathData="M153,148 L153,364"
-        android:strokeWidth="44"
-        android:strokeLineCap="round">
-        <aapt:attr name="android:strokeColor">
-            <gradient
-                android:type="linear"
-                android:startX="153"
-                android:startY="148"
-                android:endX="153"
-                android:endY="364">
-                <item android:offset="0.0" android:color="#FF38BDF8" />
-                <item android:offset="0.5" android:color="#FF7F52FF" />
-                <item android:offset="1.0" android:color="#FFFF6B2B" />
-            </gradient>
-        </aapt:attr>
-    </path>
-    <path
         android:pathData="M321,148 L213,256 L321,364"
         android:strokeWidth="44"
         android:strokeLineCap="round"
@@ -45,8 +28,8 @@
                 android:type="linear"
                 android:startX="213"
                 android:startY="148"
-                android:endX="321"
-                android:endY="364">
+                android:endX="385.8"
+                android:endY="234.4">
                 <item android:offset="0.0" android:color="#FF38BDF8" />
                 <item android:offset="0.5" android:color="#FF7F52FF" />
                 <item android:offset="1.0" android:color="#FFFF6B2B" />

@@ -89,6 +89,8 @@ class AndroidLevelSession(
 
     @Volatile var ready: Boolean = false
         private set
+    private val _isReady = MutableStateFlow(false)
+    val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
 
     private var renderer: SceneRenderer? = null
     private var device: GlesDevice? = null
@@ -522,6 +524,7 @@ class AndroidLevelSession(
                 emitHudLocked(createdPlayer)
             }
             ready = true
+            _isReady.value = true
             _loadState.value = LevelLoadState(
                 visible = true,
                 progress = 0.95f,
