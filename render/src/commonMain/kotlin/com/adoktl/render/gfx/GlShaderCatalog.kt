@@ -146,7 +146,26 @@ uniform float uPerlinScale;
 uniform float uPerlinStrength;
 uniform sampler2D uGemTexture;
 uniform float uGemEnabled;
+uniform float uMaskMode;
+uniform float uMaskCount;
+uniform sampler2D uMaskTex0;
+uniform sampler2D uMaskTex1;
+uniform sampler2D uMaskTex2;
+uniform sampler2D uMaskTex3;
+uniform mat4 uMaskInv0;
+uniform mat4 uMaskInv1;
+uniform mat4 uMaskInv2;
+uniform mat4 uMaskInv3;
+uniform vec2 uMaskTile0;
+uniform vec2 uMaskTile1;
+uniform vec2 uMaskTile2;
+uniform vec2 uMaskTile3;
 out vec4 fragColor;
+bool hitMaskTile(sampler2D tex, mat4 invMat, vec2 tileRep) {
+    vec2 lp = (invMat * vec4(vWorldPosition, 0.0, 1.0)).xy + 0.5;
+    if (lp.x < 0.0 || lp.x > 1.0 || lp.y < 0.0 || lp.y > 1.0) return false;
+    return texture(tex, fract(lp * tileRep)).a > 0.2;
+}
 vec3 safePow(vec3 c, float exponent) {
     return mix(vec3(0.0), pow(max(c, vec3(0.00001)), vec3(exponent)), greaterThan(c, vec3(0.0)));
 }
@@ -158,6 +177,15 @@ vec3 linearToSrgb(vec3 c) {
 }
 void main() {
     if (vOpacity < 0.005) discard;
+    if (uMaskMode > 0.5 && uMaskCount > 0.5) {
+        bool masked = false;
+        if (uMaskCount > 0.5) masked = masked || hitMaskTile(uMaskTex0, uMaskInv0, uMaskTile0);
+        if (uMaskCount > 1.5) masked = masked || hitMaskTile(uMaskTex1, uMaskInv1, uMaskTile1);
+        if (uMaskCount > 2.5) masked = masked || hitMaskTile(uMaskTex2, uMaskInv2, uMaskTile2);
+        if (uMaskCount > 3.5) masked = masked || hitMaskTile(uMaskTex3, uMaskInv3, uMaskTile3);
+        if (uMaskMode < 1.5 && !masked) discard;
+        if (uMaskMode > 1.5 && masked) discard;
+    }
     vec3 instColor = srgbToLinear(vInstanceColor);
     vec3 instBgColor = srgbToLinear(vInstanceBgColor);
     vec3 color;
@@ -239,23 +267,55 @@ layout(location = 6) in vec4 iColor;
 uniform mat4 uViewProj;
 out vec2 vUv;
 out vec4 vColor;
+out vec2 vWorldPos;
 void main() {
     mat4 model = mat4(iModel0, iModel1, iModel2, iModel3);
+    vec4 wp = model * vec4(aPos, 1.0);
     vUv = aUv;
     vColor = iColor;
-    gl_Position = uViewProj * model * vec4(aPos, 1.0);
+    vWorldPos = wp.xy;
+    gl_Position = uViewProj * wp;
 }
 """
 
     private const val SPRITE_FRAG_BODY = """
 in vec2 vUv;
 in vec4 vColor;
+in vec2 vWorldPos;
 uniform sampler2D uPlanetTexture;
 uniform float uUseTexture;
 uniform float uFrame;
 uniform vec4 uTint;
+uniform float uMaskMode;
+uniform float uMaskCount;
+uniform sampler2D uMaskTex0;
+uniform sampler2D uMaskTex1;
+uniform sampler2D uMaskTex2;
+uniform sampler2D uMaskTex3;
+uniform mat4 uMaskInv0;
+uniform mat4 uMaskInv1;
+uniform mat4 uMaskInv2;
+uniform mat4 uMaskInv3;
+uniform vec2 uMaskTile0;
+uniform vec2 uMaskTile1;
+uniform vec2 uMaskTile2;
+uniform vec2 uMaskTile3;
 out vec4 fragColor;
+bool hitMaskSprite(sampler2D tex, mat4 invMat, vec2 tileRep) {
+    vec2 lp = (invMat * vec4(vWorldPos, 0.0, 1.0)).xy + 0.5;
+    if (lp.x < 0.0 || lp.x > 1.0 || lp.y < 0.0 || lp.y > 1.0) return false;
+    return texture(tex, fract(lp * tileRep)).a > 0.2;
+}
 void main() {
+    if (uMaskMode > 0.5 && uMaskCount > 0.5) {
+        bool masked = false;
+        if (uMaskCount > 0.5) masked = masked || hitMaskSprite(uMaskTex0, uMaskInv0, uMaskTile0);
+        if (uMaskCount > 1.5) masked = masked || hitMaskSprite(uMaskTex1, uMaskInv1, uMaskTile1);
+        if (uMaskCount > 2.5) masked = masked || hitMaskSprite(uMaskTex2, uMaskInv2, uMaskTile2);
+        if (uMaskCount > 3.5) masked = masked || hitMaskSprite(uMaskTex3, uMaskInv3, uMaskTile3);
+        if (uMaskMode < 1.5 && !masked) discard;
+        if (uMaskMode > 1.5 && masked) discard;
+    }
     if (uUseTexture > 0.5) {
         vec2 uv = vec2(vUv.x / 11.0 + uFrame / 11.0, vUv.y);
         vec4 tex = texture(uPlanetTexture, uv);
@@ -544,12 +604,15 @@ void main() {
 object GlFilterShaders {
 
     val ALL_FILTER_KEYS: List<String> = listOf(
-        "Grayscale", "Sepia", "Invert", "Contrast", "BrightContrastSat", "ColorRGB", "Posterize",
-        "Aberration", "Pixelate", "Handheld", "Arcade", "LED", "EightiesTV", "FiftiesTV", "VHS",
+        "Grayscale", "Sepia", "Invert", "Contrast", "BrightContrastSat", "ColorRGB", "AdjustColorRGB",
+        "Posterize", "Aberration", "Pixelate", "Handheld", "Arcade", "LED", "EightiesTV", "FiftiesTV", "VHS",
         "Static", "Grain", "Compression", "Glitch", "Blur", "BlurFocus", "GaussianBlur",
         "RadialBlur", "Sharpen", "Fisheye", "Waves", "Rain", "Blizzard", "PixelSnow",
         "HexagonBlack", "Neon", "EdgeBlackLine", "NightVision", "Funk", "Drawing", "OilPaint",
-        "SuperDot", "WaterDrop", "LightWater", "Tunnel", "MotionBlur", "Weird3D", "Passthrough"
+        "SuperDot", "WaterDrop", "LightWater", "Tunnel", "MotionBlur", "Weird3D",
+        "Vignetting", "ColorsHSV", "BlurArea", "Glow", "DistortionDream", "DistortionShockWave",
+        "VcrDistortion", "TVOldMovie", "ThermaVision", "EdgeSigmoid", "AtmosphereFog",
+        "ColorThreshold", "VisionTunnel", "Passthrough"
     )
 
     fun resolveKey(filterName: String): String {
@@ -564,7 +627,11 @@ object GlFilterShaders {
             stripped.equals("Contrast", true) || stripped.equals("Color_Contrast", true) -> "Contrast"
             stripped.equals("Color_BrightContrastSaturation", true) || stripped.equals("Colors_Brightness", true) -> "BrightContrastSat"
             stripped.equals("Color_RGB", true) -> "ColorRGB"
-            stripped.equals("Color_Adjust_ColorRGB", true) -> "ColorRGB"
+            stripped.equals("Color_Adjust_ColorRGB", true) || stripped.equals("Colors_Adjust_ColorRGB", true) -> "AdjustColorRGB"
+            stripped.equals("Colors_HSV", true) || stripped.equals("Colors_HUE_Rotate", true) -> "ColorsHSV"
+            stripped.equals("Colors_Threshold", true) || stripped.equals("Colors_DarkColor", true) ||
+                stripped.equals("Colors_NewPosterize", true) || stripped.equals("Color_Switching", true) ||
+                stripped.equals("Color_YUV", true) -> "ColorThreshold"
             stripped.equals("Posterize", true) || stripped.equals("TV_Posterize", true) -> "Posterize"
             stripped.equals("Aberration", true) || stripped.equals("Color_Chromatic_Aberration", true) -> "Aberration"
             stripped.equals("Pixelate", true) || stripped.equals("Pixel_Pixelisation", true) -> "Pixelate"
@@ -574,24 +641,45 @@ object GlFilterShaders {
             stripped.equals("EightiesTV", true) || stripped.equals("TV_80", true) -> "EightiesTV"
             stripped.equals("FiftiesTV", true) || stripped.equals("TV_50", true) -> "FiftiesTV"
             stripped.equals("VHS", true) || stripped.equals("Real_VHS", true) || stripped.equals("TV_VHS", true) -> "VHS"
+            stripped.equals("TV_Vignetting", true) || stripped.equals("Vignetting", true) -> "Vignetting"
+            stripped.equals("TV_VcrDistortion", true) || stripped.equals("TV_VHS_Tracking", true) ||
+                stripped.equals("TV_Distorted", true) || stripped.equals("TV_BrokenGlass", true) -> "VcrDistortion"
+            stripped.equals("TV_Old", true) || stripped.equals("TV_Old_Movie", true) ||
+                stripped.equals("TV_Old_Movie_2", true) || stripped.equals("TV_ARCADE_2", true) ||
+                stripped.equals("TV_ARCADE_Fast", true) || stripped.equals("TV_Scanline", true) ||
+                stripped.equals("TV_Chromatical", true) || stripped.equals("TV_Chromatical2", true) -> "TVOldMovie"
             stripped.equals("Static", true) || stripped.equals("Noise_TV", true) -> "Static"
             stripped.equals("Grain", true) || stripped.equals("Film_Grain", true) -> "Grain"
             stripped.equals("Compression", true) || stripped.equals("TV_CompressionFX", true) -> "Compression"
             stripped.equals("Glitch", true) || stripped.equals("FX_Glitch1", true) -> "Glitch"
             stripped.equals("Blur", true) || stripped.equals("Blur_Blurry", true) -> "Blur"
             stripped.equals("BlurFocus", true) || stripped.equals("Blur_Focus", true) -> "BlurFocus"
+            stripped.equals("Blur_BlurArea", true) || stripped.equals("Blur_BlurArea2", true) -> "BlurArea"
             stripped.equals("GaussianBlur", true) || stripped.equals("Blur_GaussianBlur", true) -> "GaussianBlur"
             stripped.equals("Blur_Radial", true) || stripped.equals("Blur_Radial_Fast", true) -> "RadialBlur"
+            stripped.equals("Glow_Glow", true) || stripped.equals("Glow_Glow_Color", true) ||
+                stripped.equals("Blur_Bloom", true) -> "Glow"
             stripped.equals("Sharpen", true) || stripped.equals("Sharpen_Sharpen", true) -> "Sharpen"
             stripped.equals("Fisheye", true) || stripped.equals("Distortion_FishEye", true) -> "Fisheye"
             stripped.equals("Waves", true) || stripped.equals("Distortion_Wave_Horizontal", true) -> "Waves"
+            stripped.equals("Distortion_Dream", true) || stripped.equals("Distortion_Dream2", true) ||
+                stripped.equals("Distortion_HeatWave", true) || stripped.equals("FX_Drunk", true) ||
+                stripped.equals("FX_Drunk2", true) -> "DistortionDream"
+            stripped.equals("Distortion_ShockWave", true) || stripped.equals("Distortion_Twist", true) ||
+                stripped.equals("Distortion_Lens", true) || stripped.equals("Distortion_Flush", true) ||
+                stripped.equals("FX_EarthQuake", true) -> "DistortionShockWave"
             stripped.equals("Rain", true) || stripped.equals("Atmosphere_Rain", true) || stripped.equals("Atmosphere_Rain_Pro", true) -> "Rain"
+            stripped.equals("Atmosphere_Fog", true) -> "AtmosphereFog"
             stripped.equals("Blizzard", true) -> "Blizzard"
             stripped.equals("PixelSnow", true) || stripped.equals("Atmosphere_Snow_8bits", true) -> "PixelSnow"
             stripped.equals("HexagonBlack", true) || stripped.equals("FX_Hexagon_Black", true) -> "HexagonBlack"
             stripped.equals("Neon", true) || stripped.equals("Edge_Neon", true) -> "Neon"
+            stripped.equals("Edge_Sigmoid", true) -> "EdgeSigmoid"
             stripped.equals("EdgeBlackLine", true) || stripped.equals("Edge_BlackLine", true) -> "EdgeBlackLine"
             stripped.equals("NightVision", true) || stripped.equals("Oculus_NightVision1", true) -> "NightVision"
+            stripped.equals("Oculus_ThermaVision", true) -> "ThermaVision"
+            stripped.equals("Vision_Tunnel", true) || stripped.equals("Vision_Aura", true) ||
+                stripped.equals("Vision_Blood", true) || stripped.equals("FX_Spot", true) -> "VisionTunnel"
             stripped.equals("Funk", true) || stripped.equals("FX_Funk", true) -> "Funk"
             stripped.equals("Drawing", true) || stripped.equals("Drawing_Paper", true) -> "Drawing"
             stripped.equals("OilPaint", true) || stripped.equals("Pixelisation_OilPaint", true) -> "OilPaint"
@@ -642,6 +730,10 @@ object GlFilterShaders {
             fragColor = vec4(clamp(rgb, 0.0, 1.0), c.a);
         """)
         "ColorRGB" -> frag(profile, """
+            vec3 fx = clamp(c.rgb * uColor0.rgb + uParam0.xyz, 0.0, 1.0);
+            fragColor = vec4(mix(c.rgb, fx, clamp(uColor0.a, 0.0, 1.0)), c.a);
+        """)
+        "AdjustColorRGB" -> frag(profile, """
             fragColor = vec4(clamp(c.rgb + uParam0.xyz, 0.0, 1.0), c.a);
         """)
         "Posterize" -> frag(profile, """
@@ -650,10 +742,10 @@ object GlFilterShaders {
             fragColor = vec4(mix(c.rgb, clamp(p, 0.0, 1.0), clamp(uIntensity, 0.0, 1.0)), c.a);
         """)
         "Aberration" -> frag(profile, """
-            float off = clamp(uParam0.x, -0.08, 0.08) * 0.18;
+            float off = clamp(uParam0.x, -0.15, 0.15);
             float r = texture(uSourceTex, clamp(vUv + vec2(off, 0.0), 0.0, 1.0)).r;
             float g = c.g;
-            float b = texture(uSourceTex, clamp(vUv - vec2(off * 0.5, off * 0.5), 0.0, 1.0)).b;
+            float b = texture(uSourceTex, clamp(vUv - vec2(off, 0.0), 0.0, 1.0)).b;
             fragColor = vec4(r, g, b, c.a);
         """)
         "Pixelate" -> frag(profile, """
@@ -662,9 +754,10 @@ object GlFilterShaders {
                 fragColor = c;
             } else {
                 vec2 res = max(vec2(1.0), uScreenResolution);
-                float cellPx = clamp(px * max(1.0, res.y / 720.0) * max(1.0, uParam0.y), 1.0, 96.0);
-                float cellPy = clamp(px * max(1.0, res.y / 720.0) * max(1.0, uParam0.z), 1.0, 96.0);
-                vec2 grid = max(vec2(4.0), res / vec2(cellPx, cellPy));
+                float aspect = max(0.2, res.x / res.y);
+                float sx = max(0.5, px * max(0.25, uParam0.y));
+                float sy = max(0.5, px * max(0.25, uParam0.z));
+                vec2 grid = max(vec2(4.0), vec2(512.0 / sx, (512.0 / aspect) / sy));
                 vec2 uv2 = (floor(vUv * grid) + 0.5) / grid;
                 fragColor = vec4(texture(uSourceTex, clamp(uv2, 0.0, 1.0)).rgb, c.a);
             }
@@ -778,38 +871,52 @@ object GlFilterShaders {
             fragColor = vec4(mix(c.rgb, vec3(rC, src.g, bC), k), c.a);
         """)
         "Blur" -> frag(profile, """
-            vec2 pxStep = clamp(uParam0.x, 0.0, 8.0) / max(vec2(1.0), uScreenResolution);
-            vec3 sum = vec3(0.0);
-            for (int x = -1; x <= 1; x++) {
-                float wx = (x == 0) ? 2.0 : 1.0;
-                for (int y = -1; y <= 1; y++) {
-                    float wy = (y == 0) ? 2.0 : 1.0;
-                    sum += texture(uSourceTex, clamp(vUv + vec2(float(x), float(y)) * pxStep, 0.0, 1.0)).rgb * (wx * wy);
-                }
+            vec2 res = max(vec2(1.0), uScreenResolution);
+            float aspect = max(0.2, res.x / res.y);
+            float amt = clamp(uParam0.x, 0.0, 16.0) * 0.0018;
+            if (amt <= 0.00001) {
+                fragColor = c;
+            } else {
+                vec2 stepUv = vec2(amt / aspect, amt);
+                vec3 sum = c.rgb * 0.16;
+                sum += (texture(uSourceTex, clamp(vUv + vec2(stepUv.x, 0.0), 0.0, 1.0)).rgb
+                      + texture(uSourceTex, clamp(vUv - vec2(stepUv.x, 0.0), 0.0, 1.0)).rgb
+                      + texture(uSourceTex, clamp(vUv + vec2(0.0, stepUv.y), 0.0, 1.0)).rgb
+                      + texture(uSourceTex, clamp(vUv - vec2(0.0, stepUv.y), 0.0, 1.0)).rgb) * 0.11;
+                sum += (texture(uSourceTex, clamp(vUv + vec2(stepUv.x, stepUv.y), 0.0, 1.0)).rgb
+                      + texture(uSourceTex, clamp(vUv + vec2(-stepUv.x, stepUv.y), 0.0, 1.0)).rgb
+                      + texture(uSourceTex, clamp(vUv + vec2(stepUv.x, -stepUv.y), 0.0, 1.0)).rgb
+                      + texture(uSourceTex, clamp(vUv + vec2(-stepUv.x, -stepUv.y), 0.0, 1.0)).rgb) * 0.065;
+                sum += (texture(uSourceTex, clamp(vUv + vec2(stepUv.x * 2.0, 0.0), 0.0, 1.0)).rgb
+                      + texture(uSourceTex, clamp(vUv - vec2(stepUv.x * 2.0, 0.0), 0.0, 1.0)).rgb
+                      + texture(uSourceTex, clamp(vUv + vec2(0.0, stepUv.y * 2.0), 0.0, 1.0)).rgb
+                      + texture(uSourceTex, clamp(vUv - vec2(0.0, stepUv.y * 2.0), 0.0, 1.0)).rgb) * 0.035;
+                fragColor = vec4(sum, c.a);
             }
-            fragColor = vec4(sum * 0.0625, c.a);
         """)
         "BlurFocus" -> frag(profile, """
-            float sz = clamp(uParam0.x, 0.0, 16.0);
+            float sz = clamp(uParam0.x, 0.0, 20.0);
             vec2 center = vec2(uParam0.y, uParam0.z) * 0.5 + 0.5;
             vec2 d = vUv - center;
             float r2 = dot(d, d);
             vec2 dir = d * r2;
             vec3 acc = c.rgb;
-            for (int k = 1; k <= 6; k++) {
-                float w = (float(k) / 6.0) * sz * 0.14;
+            for (int k = 1; k <= 9; k++) {
+                float w = (float(k) / 9.0) * sz * 0.14;
                 acc += texture(uSourceTex, clamp(vUv + dir * w, 0.0, 1.0)).rgb;
             }
-            fragColor = vec4(acc / 7.0, c.a);
+            fragColor = vec4(acc * 0.1, c.a);
         """)
         "GaussianBlur" -> frag(profile, """
-            float sz = clamp(uParam0.x, 0.0, 12.0) * 0.45;
+            float sz = clamp(uParam0.x, 0.0, 16.0) * max(1.0, uScreenResolution.y / 720.0);
             vec2 texel = (1.0 / max(vec2(1.0), uScreenResolution)) * uParam1.xy * sz;
-            vec3 sum = c.rgb * 0.227027;
-            sum += (texture(uSourceTex, clamp(vUv + texel * 1.384615, 0.0, 1.0)).rgb
-                  + texture(uSourceTex, clamp(vUv - texel * 1.384615, 0.0, 1.0)).rgb) * 0.316216;
-            sum += (texture(uSourceTex, clamp(vUv + texel * 3.230769, 0.0, 1.0)).rgb
-                  + texture(uSourceTex, clamp(vUv - texel * 3.230769, 0.0, 1.0)).rgb) * 0.070270;
+            vec3 sum = c.rgb * 0.196482;
+            sum += (texture(uSourceTex, clamp(vUv + texel * 1.41, 0.0, 1.0)).rgb
+                  + texture(uSourceTex, clamp(vUv - texel * 1.41, 0.0, 1.0)).rgb) * 0.296907;
+            sum += (texture(uSourceTex, clamp(vUv + texel * 3.29, 0.0, 1.0)).rgb
+                  + texture(uSourceTex, clamp(vUv - texel * 3.29, 0.0, 1.0)).rgb) * 0.094470;
+            sum += (texture(uSourceTex, clamp(vUv + texel * 5.18, 0.0, 1.0)).rgb
+                  + texture(uSourceTex, clamp(vUv - texel * 5.18, 0.0, 1.0)).rgb) * 0.010381;
             fragColor = vec4(sum, c.a);
         """)
         "RadialBlur" -> frag(profile, """
@@ -853,8 +960,9 @@ object GlFilterShaders {
         """)
         "Waves" -> frag(profile, """
             float waveInt = uParam0.x;
-            float off = sin((uTimeX * 0.1 + vUv.y) * (waveInt - 10.0)) * 0.0018
-                      + sin((uTimeX * 0.07 + vUv.y) * waveInt) * 0.0032;
+            float amp = clamp(waveInt * 0.00025, -0.035, 0.035);
+            float off = sin((uTimeX * 0.8 + vUv.y * 12.0)) * amp * 0.45
+                      + sin((uTimeX * 1.4 + vUv.y * 22.0)) * amp * 0.55;
             fragColor = vec4(texture(uSourceTex, clamp(vec2(vUv.x + off, vUv.y), 0.0, 1.0)).rgb, c.a);
         """)
         "Rain" -> frag(profile, """
@@ -1013,6 +1121,154 @@ object GlFilterShaders {
             float g = c.g;
             float b = texture(uSourceTex, clamp(vUv - vec2(off, 0.0), 0.0, 1.0)).b;
             fragColor = vec4(r, g, b, c.a);
+        """)
+        "Vignetting" -> frag(profile, """
+            vec2 d = (vUv - 0.5) * vec2(1.4142, 1.4142);
+            float dist = length(d);
+            float vigAmt = clamp(uParam0.x, 0.0, 1.0);
+            float fullAmt = clamp(uParam0.y, 0.0, 1.0);
+            float dirtAmt = clamp(uParam0.z, 0.0, 1.0);
+            float radial = smoothstep(1.0 - vigAmt * 0.72, 1.05, dist);
+            float dirt = (hash12(floor(vUv * 120.0)) * 0.12 + 0.05) * dirtAmt * radial;
+            float mask = clamp(max(radial * vigAmt, fullAmt) + dirt, 0.0, 1.0);
+            fragColor = vec4(mix(c.rgb, uColor0.rgb, mask * clamp(uColor0.a, 0.0, 1.0)), c.a);
+        """)
+        "ColorsHSV" -> frag(profile, """
+            vec3 k = vec3(0.0, -0.3333333, 0.6666667);
+            vec4 p = mix(vec4(c.bg, k.wz), vec4(c.gb, k.xy), step(c.b, c.g));
+            vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+            float dd = q.x - min(q.w, q.y);
+            float e = 1.0e-6;
+            vec3 hsv = vec3(abs(q.z + (q.w - q.y) / (6.0 * dd + e)), dd / (q.x + e), q.x);
+            float hueOff = (uParam0.x / 360.0) + uTimeX * uParam0.w * 0.1;
+            hsv.x = fract(hsv.x + hueOff);
+            hsv.y = clamp(hsv.y * max(0.0, uParam0.y), 0.0, 1.0);
+            hsv.z = clamp(hsv.z * max(0.0, uParam0.z), 0.0, 4.0);
+            vec4 K2 = vec4(1.0, 0.6666667, 0.3333333, 3.0);
+            vec3 p2 = abs(fract(hsv.xxx + K2.xyz) * 6.0 - K2.www);
+            vec3 outRgb = hsv.z * mix(K2.xxx, clamp(p2 - K2.xxx, 0.0, 1.0), hsv.y);
+            fragColor = vec4(clamp(outRgb, 0.0, 1.0), c.a);
+        """)
+        "BlurArea" -> frag(profile, """
+            float amt = clamp(uParam0.x, 0.0, 16.0) * 0.002;
+            vec2 center = clamp(vec2(uParam0.y, uParam0.z) * 0.5 + 0.5, vec2(0.0), vec2(1.0));
+            float rad = max(0.05, abs(uParam0.w));
+            vec2 px = vec2(amt * (uScreenResolution.y / max(1.0, uScreenResolution.x)), amt);
+            vec3 acc = c.rgb;
+            for (int kx = -1; kx <= 1; kx++) {
+                for (int ky = -1; ky <= 1; ky++) {
+                    if (kx != 0 || ky != 0) {
+                        acc += texture(uSourceTex, clamp(vUv + vec2(float(kx), float(ky)) * px, 0.0, 1.0)).rgb;
+                    }
+                }
+            }
+            vec3 blurred = acc / 9.0;
+            float factor = smoothstep(rad * 0.35, rad, length(vUv - center));
+            fragColor = vec4(mix(c.rgb, blurred, factor), c.a);
+        """)
+        "Glow" -> frag(profile, """
+            float amt = clamp(uParam0.x, 0.0, 20.0) * 0.0016;
+            float thresh = clamp(uParam0.y, 0.0, 0.99);
+            float inten = clamp(uParam0.z, 0.0, 4.0);
+            vec2 res = max(vec2(1.0), uScreenResolution);
+            vec2 stepUv = vec2(amt * (res.y / res.x), amt);
+            vec3 glowAcc = vec3(0.0);
+            for (int kx = -1; kx <= 1; kx++) {
+                for (int ky = -1; ky <= 1; ky++) {
+                    vec3 s = texture(uSourceTex, clamp(vUv + vec2(float(kx), float(ky)) * stepUv * 2.0, 0.0, 1.0)).rgb;
+                    float lum = dot(s, vec3(0.299, 0.587, 0.114));
+                    glowAcc += max(s - vec3(thresh), vec3(0.0)) * smoothstep(thresh, thresh + 0.25, lum);
+                }
+            }
+            glowAcc /= 9.0;
+            fragColor = vec4(clamp(c.rgb + glowAcc * inten * uColor0.rgb * 0.65, 0.0, 1.0), c.a);
+        """)
+        "DistortionDream" -> frag(profile, """
+            float d = clamp(uParam0.x, 0.0, 16.0) * 0.004;
+            float spd = clamp(uParam0.y > 0.0 ? uParam0.y : 1.2, 0.0, 20.0);
+            vec2 uv = vUv;
+            uv.x += sin(vUv.y * 12.0 + uTimeX * spd * 3.0) * d * 0.55;
+            uv.y += cos(vUv.x * 10.0 + uTimeX * spd * 2.4) * d * 0.55;
+            fragColor = vec4(texture(uSourceTex, clamp(uv, 0.0, 1.0)).rgb, c.a);
+        """)
+        "DistortionShockWave" -> frag(profile, """
+            float str = clamp(uParam0.x, -4.0, 4.0) * 0.035;
+            float rad = max(0.05, abs(uParam0.y));
+            vec2 center = vec2(uParam0.z, uParam0.w) * 0.5 + 0.5;
+            vec2 d = vUv - center;
+            float dist = length(d);
+            float ring = sin((dist - fract(uTimeX * 0.7) * rad) * 28.0) * exp(-dist * 3.5);
+            vec2 uv = vUv + (dist > 0.0001 ? normalize(d) * ring * str : vec2(0.0));
+            fragColor = vec4(texture(uSourceTex, clamp(uv, 0.0, 1.0)).rgb, c.a);
+        """)
+        "VcrDistortion" -> frag(profile, """
+            float d = clamp(uParam0.x, 0.0, 6.0);
+            float tBand = sin(vUv.y * 9.0 + uTimeX * 11.0);
+            float jit = (hash12(vec2(floor(vUv.y * 220.0), floor(uTimeX * 28.0))) - 0.5) * 0.008 * d;
+            vec2 uv = clamp(vec2(vUv.x + jit + tBand * 0.0018 * d, vUv.y), 0.0, 1.0);
+            float split = 0.0022 * d;
+            float r = texture(uSourceTex, clamp(uv + vec2(split, 0.0), 0.0, 1.0)).r;
+            float g = texture(uSourceTex, uv).g;
+            float b = texture(uSourceTex, clamp(uv - vec2(split, 0.0), 0.0, 1.0)).b;
+            float scan = 0.94 + 0.06 * sin(vUv.y * 360.0 + uTimeX * 16.0);
+            fragColor = vec4(clamp(vec3(r, g, b) * scan, 0.0, 1.0), c.a);
+        """)
+        "TVOldMovie" -> frag(profile, """
+            float str = clamp(uParam0.x > 0.0 ? uParam0.x : 1.0, 0.0, 2.0);
+            float jitter = (hash12(vec2(floor(uTimeX * 24.0), 4.0)) - 0.5) * 0.002 * str;
+            vec2 uv = clamp(vUv + vec2(jitter, jitter * 0.5), 0.0, 1.0);
+            float r = texture(uSourceTex, clamp(uv + vec2(0.0015 * str, 0.0), 0.0, 1.0)).r;
+            float g = texture(uSourceTex, uv).g;
+            float b = texture(uSourceTex, clamp(uv - vec2(0.0015 * str, 0.0), 0.0, 1.0)).b;
+            float scan = 0.92 + 0.08 * sin(uv.y * 300.0 + uTimeX * 12.0);
+            float n = (hash12(uv * 380.0 + uTimeX * 43.0) - 0.5) * 0.045 * str;
+            fragColor = vec4(clamp(vec3(r, g, b) * scan + n, 0.0, 1.0), c.a);
+        """)
+        "ThermaVision" -> frag(profile, """
+            float val = uParam0.x;
+            if (abs(val) < 0.0001) {
+                fragColor = vec4(0.0);
+                return;
+            }
+            float lum = clamp(dot(c.rgb, vec3(0.299, 0.587, 0.114)) * max(0.25, abs(val)), 0.0, 1.0);
+            vec3 cold = vec3(0.05, 0.10, 0.55);
+            vec3 mid = vec3(0.95, 0.25, 0.15);
+            vec3 hot = vec3(1.0, 0.95, 0.25);
+            vec3 therm = lum < 0.5 ? mix(cold, mid, lum * 2.0) : mix(mid, hot, (lum - 0.5) * 2.0);
+            fragColor = vec4(mix(c.rgb, therm, clamp(uIntensity, 0.0, 1.0)), c.a);
+        """)
+        "EdgeSigmoid" -> frag(profile, """
+            float gain = clamp(uParam0.x > 0.0 ? uParam0.x : 3.0, 0.5, 16.0);
+            vec2 tx = 1.0 / max(vec2(1.0), uScreenResolution);
+            vec3 tl = texture(uSourceTex, vUv + vec2(-tx.x, tx.y)).rgb;
+            vec3 tr = texture(uSourceTex, vUv + vec2(tx.x, tx.y)).rgb;
+            vec3 bl = texture(uSourceTex, vUv + vec2(-tx.x, -tx.y)).rgb;
+            vec3 br = texture(uSourceTex, vUv + vec2(tx.x, -tx.y)).rgb;
+            vec3 gx = (tr + br) - (tl + bl);
+            vec3 gy = (tl + tr) - (bl + br);
+            vec3 mag = sqrt(gx * gx + gy * gy) * gain;
+            vec3 sig = 1.0 / (1.0 + exp(-clamp(mag * 4.0 - 2.0, -10.0, 10.0)));
+            fragColor = vec4(clamp(sig, 0.0, 1.0), c.a);
+        """)
+        "AtmosphereFog" -> frag(profile, """
+            float density = clamp(uParam0.x, 0.0, 1.0);
+            float h = smoothstep(0.0, 1.0, 1.0 - vUv.y * 0.55);
+            fragColor = vec4(mix(c.rgb, uColor0.rgb, density * h * clamp(uColor0.a, 0.0, 1.0)), c.a);
+        """)
+        "ColorThreshold" -> frag(profile, """
+            float thr = clamp(uParam0.x, 0.01, 0.99);
+            float soft = clamp(abs(uParam0.y) + 0.05, 0.01, 0.5);
+            float lum = dot(c.rgb, vec3(0.299, 0.587, 0.114));
+            float k = smoothstep(thr - soft, thr + soft, lum);
+            fragColor = vec4(mix(c.rgb * (1.0 - k * 0.5), clamp(c.rgb * (0.6 + k * 0.8), 0.0, 1.0), clamp(uIntensity, 0.0, 1.0)), c.a);
+        """)
+        "VisionTunnel" -> frag(profile, """
+            float rad = clamp(uParam0.x > 0.0 ? uParam0.x : 0.6, 0.05, 1.5);
+            float soft = clamp(uParam0.y > 0.0 ? uParam0.y : 0.15, 0.02, 1.0);
+            vec2 d = vUv - 0.5;
+            d.x *= uScreenResolution.x / max(1.0, uScreenResolution.y);
+            float k = smoothstep(rad, max(0.001, rad - soft), length(d));
+            fragColor = vec4(mix(uColor0.rgb, c.rgb, k), c.a);
         """)
         else -> frag(profile, """
             fragColor = c;

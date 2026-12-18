@@ -67,6 +67,8 @@ class SceneRenderer(private val device: GfxDevice) {
     private val tileRunScratch = TileInstanceScratch()
     private val tileRunBuffers = ArrayList<RunInstanceBuffer>()
     private val orderedTilesScratch = ArrayList<TileRenderInfo>(256)
+    private val syncedDecosScratch = ArrayList<DecorationRenderItem>(32)
+    private val singleSyncSliceScratch = ArrayList<DecorationRenderItem>(8)
     private val objectTileBatches = HashMap<String, TileBatch>()
     private val holdMeshes = HashMap<Int, GfxMesh>()
     private val planetMesh: GfxMesh
@@ -276,8 +278,7 @@ class SceneRenderer(private val device: GfxDevice) {
             device.setCamera(viewProj)
             drawBackgroundLayers(snapshot)
             drawDecorations(snapshot, snapshot.backDecorations, snapshot.decorationMasks, currentTarget = null)
-            drawTiles(snapshot.tiles)
-            drawDecorations(snapshot, snapshot.frontDecorations, snapshot.decorationMasks, currentTarget = null, syncFilter = true)
+            drawTilesWithSyncedDecorations(snapshot, currentTarget = null)
             drawTrails(snapshot)
             drawHolds(snapshot.holds)
             drawMultiPlanetIndicator(snapshot)
@@ -312,8 +313,7 @@ class SceneRenderer(private val device: GfxDevice) {
         }
 
         drawDecorations(snapshot, snapshot.backDecorations, snapshot.decorationMasks, currentTarget = currentTarget)
-        drawTiles(snapshot.tiles)
-        drawDecorations(snapshot, snapshot.frontDecorations, snapshot.decorationMasks, currentTarget = currentTarget, syncFilter = true)
+        drawTilesWithSyncedDecorations(snapshot, currentTarget = currentTarget)
         drawTrails(snapshot)
         drawHolds(snapshot.holds)
         drawMultiPlanetIndicator(snapshot)
@@ -359,14 +359,10 @@ class SceneRenderer(private val device: GfxDevice) {
         val cols = max(1, assets.hudFontCols)
         val rows = max(1, assets.hudFontRows)
 
-        val fontH = if (hud.baseFontHeightPx > 1f) {
-            hud.baseFontHeightPx
-        } else {
-            (viewportHeight * 0.028f).coerceIn(22f, 40f)
-        }
-        val marginX = if (hud.marginLeftPx > 0f) hud.marginLeftPx else (fontH * 0.65f)
-        var cursorY = if (hud.marginTopPx > 0f) hud.marginTopPx else (fontH * 0.5f)
-        val shadowOffset = (fontH * 0.065f).coerceIn(1.2f, 2.8f)
+        val fontH = computeHudFontHeightPx(viewportWidth, viewportHeight, hud, assets.hudCharAspect)
+        val marginX = if (hud.marginLeftPx > 0f) hud.marginLeftPx else (fontH * 0.6f).coerceIn(6f, 22f)
+        var cursorY = if (hud.marginTopPx > 0f) hud.marginTopPx else (fontH * 0.48f).coerceIn(5f, 20f)
+        val shadowOffset = (fontH * 0.065f).coerceIn(1.0f, 2.8f)
 
         hudVertices.clear()
         hudIndices.clear()
@@ -705,7 +701,9 @@ class SceneRenderer(private val device: GfxDevice) {
         g: Float,
         b: Float,
         a: Float,
-        blendMode: Float
+        blendMode: Float,
+        maskMode: Float = 0f,
+        maskFirstUnit: Int = 2
     ) {
         Mat4.trs(
             x.toFloat(),
@@ -726,9 +724,54 @@ class SceneRenderer(private val device: GfxDevice) {
         device.setUniform2f("uTileRepeat", tileRepeatX, tileRepeatY)
         device.setUniform1f("uBlendMode", blendMode)
         device.setUniform2f("uViewportSize", viewportWidth.toFloat(), viewportHeight.toFloat())
-        device.setUniform1f("uMaskMode", 0f)
-        device.setUniform1f("uMaskCount", 0f)
+        bindMatchedMasks(maskMode, maskFirstUnit)
         device.drawIndexed(planetMesh.indexCount, 1)
+    }
+
+    private fun bindMatchedMasks(maskMode: Float, firstUnit: Int) {
+        if (maskMode <= 0.5f || matchedMasksScratch.isEmpty()) {
+            device.setUniform1f("uMaskMode", 0f)
+            device.setUniform1f("uMaskCount", 0f)
+            return
+        }
+        device.setUniform1f("uMaskMode", maskMode)
+        device.setUniform1f("uMaskCount", matchedMasksScratch.size.toFloat())
+        for (k in matchedMasksScratch.indices) {
+            val mm = matchedMasksScratch[k]
+            device.setUniformTexture("uMaskTex$k", mm.texture, firstUnit + k)
+            device.setUniformMat4("uMaskInv$k", maskInvScratch[k])
+            device.setUniform2f("uMaskTile$k", mm.tileX, mm.tileY)
+        }
+    }
+
+    /** Returns -1f if VisibleInsideMask has no matching masks (item must be skipped). */
+    private fun resolveDecorationMasks(
+        item: DecorationRenderItem,
+        masks: List<DecorationRenderItem>,
+        pxPerUnit: Double
+    ): Float {
+        matchedMasksScratch.clear()
+        val maskMode = when (item.masking) {
+            DecorationMasking.VisibleInsideMask -> 1f
+            DecorationMasking.VisibleOutsideMask -> 2f
+            else -> 0f
+        }
+        if (maskMode > 0.5f && masks.isNotEmpty()) {
+            for (m in masks) {
+                if (m.maskRange && (item.depth < m.maskFront || item.depth > m.maskBack)) continue
+                val mtex = decorationTextureOf(m) ?: continue
+                val (mw, mh) = decorationWorldSize(m, mtex, pxPerUnit)
+                if (abs(mw) < 1e-6 || abs(mh) < 1e-6) continue
+                val idx = matchedMasksScratch.size
+                invert2dTrs(m.x, m.y, m.angleDeg, mw, mh, maskInvScratch[idx])
+                matchedMasksScratch.add(MaskMatch(mtex, m.tileRepeatX, m.tileRepeatY))
+                if (matchedMasksScratch.size == 4) break
+            }
+        }
+        if (item.masking == DecorationMasking.VisibleInsideMask && matchedMasksScratch.isEmpty()) {
+            return -1f
+        }
+        return if (matchedMasksScratch.isEmpty()) 0f else maskMode
     }
 
     private fun decorationWorldSize(item: DecorationRenderItem, tex: GfxTexture, pxPerUnit: Double): Pair<Double, Double> {
@@ -756,11 +799,14 @@ class SceneRenderer(private val device: GfxDevice) {
         val fullVp = GfxViewport(0, 0, viewportWidth, viewportHeight)
         var grabFresh = false
         var pendingFloorBatch: TileBatch? = null
+        var pendingFloorMaskMode = 0f
 
         fun flushPendingFloorBatch() {
             val batch = pendingFloorBatch ?: return
+            val mode = pendingFloorMaskMode
             pendingFloorBatch = null
-            if (batch.count > 0) flushFloorBatch(batch)
+            pendingFloorMaskMode = 0f
+            if (batch.count > 0) flushFloorBatch(batch, mode)
         }
 
         for (item in items) {
@@ -775,6 +821,8 @@ class SceneRenderer(private val device: GfxDevice) {
                 val hasTile = item.a > 0.001f
                 val hasGlow = glowA > 0.002f
                 if (!hasTile && !hasGlow) continue
+                val floorMaskMode = resolveDecorationMasks(item, masks, pxPerUnit)
+                if (floorMaskMode < 0f) continue
                 if (hasTile) {
                     val qAngle = (fl.angle * 2.0).roundToInt()
                     val key = when {
@@ -782,7 +830,7 @@ class SceneRenderer(private val device: GfxDevice) {
                         fl.midspin -> "midspin_${fl.style}"
                         else -> "${qAngle}_false_${fl.style}"
                     }
-                    if (pendingFloorBatch != null && pendingFloorBatch!!.key != key) {
+                    if (pendingFloorBatch != null && (pendingFloorBatch!!.key != key || pendingFloorMaskMode != floorMaskMode || floorMaskMode > 0.5f)) {
                         flushPendingFloorBatch()
                     }
                     val batch = pendingFloorBatch ?: objectTileBatches.getOrPut(key) {
@@ -791,8 +839,12 @@ class SceneRenderer(private val device: GfxDevice) {
                     }.also {
                         it.clear()
                         pendingFloorBatch = it
+                        pendingFloorMaskMode = floorMaskMode
                     }
                     appendFloorDecoration(batch, item, fl)
+                    if (floorMaskMode > 0.5f) {
+                        flushPendingFloorBatch()
+                    }
                 }
                 if (hasGlow && glowTex != null) {
                     flushPendingFloorBatch()
@@ -811,7 +863,9 @@ class SceneRenderer(private val device: GfxDevice) {
                         g = ((gc ushr 8) and 0xFF) / 255f,
                         b = (gc and 0xFF) / 255f,
                         a = glowA,
-                        blendMode = 0f
+                        blendMode = 0f,
+                        maskMode = floorMaskMode,
+                        maskFirstUnit = 2
                     )
                 }
                 continue
@@ -819,12 +873,14 @@ class SceneRenderer(private val device: GfxDevice) {
             flushPendingFloorBatch()
             if (item.kind == DecorationKind.Planet) {
                 grabFresh = false
-                drawPlanetDecoration(item, snapshot.timeInLevel)
+                drawPlanetDecoration(item, masks, pxPerUnit, snapshot.timeInLevel)
                 continue
             }
             val tex = decorationTextureOf(item) ?: continue
             val (w, h) = decorationWorldSize(item, tex, pxPerUnit)
             if (abs(w) < 1e-6 || abs(h) < 1e-6) continue
+            val maskMode = resolveDecorationMasks(item, masks, pxPerUnit)
+            if (maskMode < 0f) continue
 
             val bmCode: Float
             val pipeline: GfxPipeline
@@ -862,25 +918,6 @@ class SceneRenderer(private val device: GfxDevice) {
                 grabFresh = false
             }
 
-            val maskMode = when (item.masking) {
-                DecorationMasking.VisibleInsideMask -> 1f
-                DecorationMasking.VisibleOutsideMask -> 2f
-                else -> 0f
-            }
-            matchedMasksScratch.clear()
-            if (maskMode > 0.5f && masks.isNotEmpty()) {
-                for (m in masks) {
-                    if (m.maskRange && (item.depth < m.maskFront || item.depth > m.maskBack)) continue
-                    val mtex = decorationTextureOf(m) ?: continue
-                    val (mw, mh) = decorationWorldSize(m, mtex, pxPerUnit)
-                    if (abs(mw) < 1e-6 || abs(mh) < 1e-6) continue
-                    val idx = matchedMasksScratch.size
-                    invert2dTrs(m.x, m.y, m.angleDeg, mw, mh, maskInvScratch[idx])
-                    matchedMasksScratch.add(MaskMatch(mtex, m.tileRepeatX, m.tileRepeatY))
-                    if (matchedMasksScratch.size == 4) break
-                }
-            }
-
             Mat4.trs(
                 item.x.toFloat(),
                 item.y.toFloat(),
@@ -904,14 +941,7 @@ class SceneRenderer(private val device: GfxDevice) {
             device.setUniform2f("uTileRepeat", item.tileRepeatX, item.tileRepeatY)
             device.setUniform1f("uBlendMode", bmCode)
             device.setUniform2f("uViewportSize", viewportWidth.toFloat(), viewportHeight.toFloat())
-            device.setUniform1f("uMaskMode", if (matchedMasksScratch.isEmpty()) 0f else maskMode)
-            device.setUniform1f("uMaskCount", matchedMasksScratch.size.toFloat())
-            for (k in matchedMasksScratch.indices) {
-                val mm = matchedMasksScratch[k]
-                device.setUniformTexture("uMaskTex$k", mm.texture, 2 + k)
-                device.setUniformMat4("uMaskInv$k", maskInvScratch[k])
-                device.setUniform2f("uMaskTile$k", mm.tileX, mm.tileY)
-            }
+            bindMatchedMasks(maskMode, firstUnit = 2)
             device.drawIndexed(planetMesh.indexCount, 1)
         }
         flushPendingFloorBatch()
@@ -971,6 +1001,8 @@ class SceneRenderer(private val device: GfxDevice) {
         assets.gemTexture?.let {
             device.setUniformTexture("uGemTexture", it, 5)
         }
+        device.setUniform1f("uMaskMode", 0f)
+        device.setUniform1f("uMaskCount", 0f)
     }
 
     private fun bindBatchStyleUniforms(trackStyle: String) {
@@ -998,12 +1030,13 @@ class SceneRenderer(private val device: GfxDevice) {
         }
     }
 
-    private fun flushFloorBatch(batch: TileBatch) {
+    private fun flushFloorBatch(batch: TileBatch, maskMode: Float = 0f) {
         if (batch.count <= 0) return
         device.setCamera(viewProj)
         device.bindPipeline(objectTilePipeline)
         bindSharedTileUniforms()
         bindBatchStyleUniforms(batch.trackStyle)
+        bindMatchedMasks(maskMode, firstUnit = 6)
         batch.upload(device)
         device.bindVertexBuffer(batch.vertexBuffer)
         device.bindIndexBuffer(batch.indexBuffer)
@@ -1011,10 +1044,17 @@ class SceneRenderer(private val device: GfxDevice) {
         device.drawIndexed(batch.indexCount, batch.count)
     }
 
-    private fun drawPlanetDecoration(item: DecorationRenderItem, timeInLevel: Double) {
+    private fun drawPlanetDecoration(
+        item: DecorationRenderItem,
+        masks: List<DecorationRenderItem>,
+        pxPerUnit: Double,
+        timeInLevel: Double
+    ) {
         val sx = (0.44 * item.scaleX).toFloat()
         val sy = (0.44 * item.scaleY).toFloat()
         if (abs(sx) < 1e-6f || abs(sy) < 1e-6f) return
+        val maskMode = resolveDecorationMasks(item, masks, pxPerUnit)
+        if (maskMode < 0f) return
 
         // Draw additive PlanetGlow underneath the planet body, matching ADOFAI / ADOUAC Decoration.shader.
         val glowTex = assets.floorGlowTexture
@@ -1024,10 +1064,10 @@ class SceneRenderer(private val device: GfxDevice) {
             var gb = item.b
             var ga = 0.4f * item.a
             when (item.planetLook) {
-                DecorationPlanetLook.DefaultRed -> { gr = 1f; gg = 0f; gb = 0f; ga = 0.4f }
-                DecorationPlanetLook.DefaultBlue -> { gr = 0f; gg = 0f; gb = 1f; ga = 0.4f }
-                DecorationPlanetLook.Gold -> { gr = 1f; gg = 0.90227073f; gb = 0.0039215684f; ga = 0.5019608f }
-                DecorationPlanetLook.Overseer -> { gr = 0f; gg = 1f; gb = 0.99020815f; ga = 0.4f }
+                DecorationPlanetLook.DefaultRed -> { gr = 1f; gg = 0f; gb = 0f; ga = 0.4f * item.a }
+                DecorationPlanetLook.DefaultBlue -> { gr = 0f; gg = 0f; gb = 1f; ga = 0.4f * item.a }
+                DecorationPlanetLook.Gold -> { gr = 1f; gg = 0.90227073f; gb = 0.0039215684f; ga = 0.5019608f * item.a }
+                DecorationPlanetLook.Overseer -> { gr = 0f; gg = 1f; gb = 0.99020815f; ga = 0.4f * item.a }
                 DecorationPlanetLook.Custom -> Unit
             }
             if (ga > 0.002f) {
@@ -1046,7 +1086,9 @@ class SceneRenderer(private val device: GfxDevice) {
                     g = gg,
                     b = gb,
                     a = ga,
-                    blendMode = 2f
+                    blendMode = 2f,
+                    maskMode = maskMode,
+                    maskFirstUnit = 2
                 )
             }
         }
@@ -1086,6 +1128,7 @@ class SceneRenderer(private val device: GfxDevice) {
         } else {
             device.setUniform1f("uUseTexture", 0f)
         }
+        bindMatchedMasks(maskMode, firstUnit = 2)
         device.drawIndexed(planetMesh.indexCount, 1)
     }
 
@@ -1272,7 +1315,27 @@ class SceneRenderer(private val device: GfxDevice) {
         dirX: Float,
         dirY: Float
     ) {
-        fun f(key: String, default: Float): Float = slot.fields[key]?.getOrNull(0) ?: default
+        fun f(vararg keys: String, default: Float): Float {
+            for (k in keys) {
+                slot.fields[k]?.getOrNull(0)?.let { return it }
+            }
+            return default
+        }
+
+        fun colorField(vararg keys: String, dr: Float = 1f, dg: Float = 1f, db: Float = 1f, da: Float = 1f): FloatArray {
+            for (k in keys) {
+                val arr = slot.fields[k]
+                if (arr != null && arr.size >= 4) return arr
+            }
+            for ((k, arr) in slot.fields) {
+                if (k.contains("Color", ignoreCase = true) && !k.equals("ColorR", true) &&
+                    !k.equals("ColorG", true) && !k.equals("ColorB", true) && arr.size >= 4
+                ) {
+                    return arr
+                }
+            }
+            return floatArrayOf(dr, dg, db, da)
+        }
 
         var p0x = slot.intensity
         var p0y = 0f
@@ -1282,62 +1345,116 @@ class SceneRenderer(private val device: GfxDevice) {
         var p1y = dirY
         var p1z = 0f
         var p1w = 0f
-        val stripped = slot.name
-            .removePrefix("CameraFilterPackLegacy_")
-            .removePrefix("CameraFilterPack_")
+        var color0 = colorField("ColorRGB", "GlowColor", "_Color", "Color", "FogColor", "VignettingColor")
 
-        when (stripped.lowercase()) {
-            "grayscale", "color_grayscale" -> p0x = f("Intensity", slot.intensity)
-            "sepia", "color_sepia" -> p0x = f("Intensity", slot.intensity)
-            "invert", "color_invert" -> p0x = f("_Fade", slot.intensity)
-            "contrast", "color_contrast" -> p0x = f("Contrast", 1f + slot.intensity)
-            "color_brightcontrastsaturation", "colors_brightness" -> {
-                p0x = f("Brightness", f("_Brightness", 1f))
-                p0y = f("Saturation", 1f)
-                p0z = f("Contrast", 1f)
+        when (GlFilterShaders.resolveKey(slot.name)) {
+            "Grayscale", "Sepia" -> p0x = f("Intensity", "_Fade", default = slot.intensity)
+            "Invert" -> p0x = f("_Fade", "Intensity", default = slot.intensity)
+            "Contrast" -> p0x = f("Contrast", default = 1f + slot.intensity)
+            "BrightContrastSat" -> {
+                p0x = f("Brightness", "_Brightness", default = 1f)
+                p0y = f("Saturation", default = 1f)
+                p0z = f("Contrast", default = 1f)
             }
-            "color_rgb", "color_adjust_colorrgb" -> {
-                p0x = f("ColorR", 0f)
-                p0y = f("ColorG", 0f)
-                p0z = f("ColorB", 0f)
+            "ColorRGB" -> {
+                p0x = f("ColorR", default = 0f)
+                p0y = f("ColorG", default = 0f)
+                p0z = f("ColorB", default = 0f)
+                color0 = colorField("ColorRGB", "_Color", "Color")
             }
-            "posterize", "tv_posterize" -> p0x = f("Posterize", 64f)
-            "aberration", "color_chromatic_aberration" -> p0x = f("Offset", 0.02f)
-            "pixelate", "pixel_pixelisation" -> {
-                p0x = f("_Pixelisation", 4f)
-                p0y = f("_SizeX", 1f)
-                p0z = f("_SizeY", 1f)
+            "AdjustColorRGB" -> {
+                p0x = f("ColorR", default = 0f)
+                p0y = f("ColorG", default = 0f)
+                p0z = f("ColorB", default = 0f)
             }
-            "handheld", "fx_8bits_gb", "fx_8bits" -> p0x = f("Brightness", 0.2f)
-            "led", "tv_led" -> p0x = f("Size", 5f)
-            "vhs", "real_vhs", "tv_vhs" -> p0x = f("TRACKING", 0.212f)
-            "static", "noise_tv" -> p0x = f("Fade", 1f)
-            "grain", "film_grain" -> p0x = f("Value", 32f)
-            "compression", "tv_compressionfx" -> p0x = f("Parasite", 3f)
-            "blur", "blur_blurry" -> p0x = f("Amount", 2f)
-            "blurfocus", "blur_focus" -> {
-                p0x = f("_Size", 5f)
-                p0y = f("CenterX", 0f)
-                p0z = f("CenterY", 0f)
+            "ColorsHSV" -> {
+                p0x = f("_HueShift", "HueShift", default = 0f)
+                p0y = f("_Saturation", "Saturation", default = 1f)
+                p0z = f("_ValueBrightness", "ValueBrightness", default = 1f)
+                p0w = f("Speed", default = 0f)
             }
-            "gaussianblur", "blur_gaussianblur" -> p0x = f("Size", 1f)
-            "blur_radial", "blur_radial_fast" -> p0x = f("Intensity", 0.025f)
-            "sharpen", "sharpen_sharpen" -> {
-                p0x = f("Value2", 1f)
-                p0y = f("Value", 4f)
+            "ColorThreshold" -> {
+                p0x = f("Threshold", "_Value", "Posterize", "Value", default = 0.5f)
+                p0y = f("Value2", "Smooth", default = 0.1f)
             }
-            "fisheye", "distortion_fisheye" -> p0x = f("Distortion", 0.35f)
-            "waves", "distortion_wave_horizontal" -> p0x = f("WaveIntensity", 32f)
-            "rain", "atmosphere_rain", "atmosphere_rain_pro" -> p0x = f("Intensity", 0.5f)
-            "blizzard" -> p0x = f("_Speed", 1f)
-            "pixelsnow", "atmosphere_snow_8bits" -> p0x = f("Threshold", 1f)
-            "hexagonblack", "fx_hexagon_black" -> p0x = f("Value", 1f)
-            "neon", "edge_neon" -> p0x = f("EdgeWeight", 7.5f)
-            "drawing", "drawing_paper" -> p0x = f("Fade_With_Original", 1f)
-            "oilpaint", "pixelisation_oilpaint" -> p0x = f("Value", 1f)
-            "waterdrop", "aaa_waterdrop" -> p0x = f("Distortion", 8f)
-            "lightwater", "light_water2" -> p0x = f("Intensity", 2.4f)
-            "motionblur", "cameramotionblur" -> p0x = f("Intensity", slot.intensity)
+            "Vignetting" -> {
+                p0x = f("Vignetting", default = 1f)
+                p0y = f("VignettingFull", default = 0f)
+                p0z = f("VignettingDirt", default = 0f)
+                color0 = colorField("VignettingColor", dr = 0f, dg = 0f, db = 0f, da = 1f)
+            }
+            "Posterize" -> p0x = f("Posterize", default = 64f)
+            "Aberration" -> p0x = f("Offset", "Value", default = 0.02f)
+            "Pixelate" -> {
+                p0x = f("_Pixelisation", "Pixelisation", default = 4f)
+                p0y = f("_SizeX", default = 1f)
+                p0z = f("_SizeY", default = 1f)
+            }
+            "Handheld" -> p0x = f("Brightness", default = 0.2f)
+            "LED" -> p0x = f("Size", default = 5f)
+            "VHS" -> p0x = f("TRACKING", "Value", default = 0.212f)
+            "VcrDistortion" -> p0x = f("Distortion", "Value", default = 1f)
+            "TVOldMovie" -> p0x = f("Value", "Intensity", default = 1f)
+            "Static" -> p0x = f("Fade", default = 1f)
+            "Grain" -> p0x = f("Value", default = 32f)
+            "Compression" -> p0x = f("Parasite", default = 3f)
+            "Blur" -> p0x = f("Amount", "FastFilter", default = 2f)
+            "BlurFocus" -> {
+                p0x = f("_Size", "Size", default = 5f)
+                p0y = f("CenterX", default = 0f)
+                p0z = f("CenterY", default = 0f)
+            }
+            "BlurArea" -> {
+                p0x = f("BlurAmount", "Amount", "_Amount", default = 1f)
+                p0y = f("CenterX", default = 0f)
+                p0z = f("CenterY", default = 0f)
+                p0w = f("Size", default = 0.5f)
+            }
+            "GaussianBlur" -> p0x = f("Size", default = 1f)
+            "RadialBlur" -> p0x = f("Intensity", default = 0.025f)
+            "Glow" -> {
+                p0x = f("Amount", "FastFilter", default = 4f)
+                p0y = f("Threshold", default = 0.5f)
+                p0z = f("Intensity", default = 2.25f)
+                color0 = colorField("GlowColor", "_Color", "Color")
+            }
+            "Sharpen" -> {
+                p0x = f("Value2", default = 1f)
+                p0y = f("Value", default = 4f)
+            }
+            "Fisheye" -> p0x = f("Distortion", default = 0.35f)
+            "Waves" -> p0x = f("WaveIntensity", default = 32f)
+            "DistortionDream" -> {
+                p0x = f("Distortion", "Value", default = 1.5f)
+                p0y = f("Speed", default = 1.2f)
+            }
+            "DistortionShockWave" -> {
+                p0x = f("Speed", "Distortion", "Value", default = 1f)
+                p0y = f("Size", default = 1f)
+                p0z = f("PosX", "CenterX", default = 0f)
+                p0w = f("PosY", "CenterY", default = 0f)
+            }
+            "Rain" -> p0x = f("Intensity", default = 0.5f)
+            "AtmosphereFog" -> {
+                p0x = f("Intensity", "Density", default = 0.6f)
+                color0 = colorField("FogColor", "_Color", "Color", dr = 0.2f, dg = 0.2f, db = 0.2f, da = 1f)
+            }
+            "Blizzard" -> p0x = f("_Speed", "Speed", default = 1f)
+            "PixelSnow" -> p0x = f("Threshold", default = 1f)
+            "HexagonBlack" -> p0x = f("Value", default = 1f)
+            "Neon" -> p0x = f("EdgeWeight", default = 7.5f)
+            "EdgeSigmoid" -> p0x = f("Gain", "Value", default = 3f)
+            "ThermaVision" -> p0x = f("_Value", "Value", default = 1f)
+            "VisionTunnel" -> {
+                p0x = f("Value", default = 0.6f)
+                p0y = f("Value2", default = 0.1f)
+                color0 = colorField("Color", "_Color", dr = 0f, dg = 0f, db = 0f, da = 1f)
+            }
+            "Drawing" -> p0x = f("Fade_With_Original", "Intensity", default = 1f)
+            "OilPaint" -> p0x = f("Value", default = 1f)
+            "WaterDrop" -> p0x = f("Distortion", default = 8f)
+            "LightWater" -> p0x = f("Intensity", default = 2.4f)
+            "MotionBlur" -> p0x = f("Intensity", default = slot.intensity)
             else -> {
                 val first = slot.fields.values.firstOrNull()
                 if (first != null) {
@@ -1355,7 +1472,7 @@ class SceneRenderer(private val device: GfxDevice) {
         device.setUniform1f("uIntensity", slot.intensity)
         device.setUniform4f("uParam0", p0x, p0y, p0z, p0w)
         device.setUniform4f("uParam1", p1x, p1y, p1z, p1w)
-        device.setUniform4f("uColor0", 1f, 1f, 1f, 1f)
+        device.setUniform4f("uColor0", color0[0], color0[1], color0[2], color0[3])
         device.drawIndexed(fullscreenMesh.indexCount, 1)
     }
 
@@ -1404,8 +1521,8 @@ class SceneRenderer(private val device: GfxDevice) {
         Mat4.multiply(ortho, view, viewProj)
     }
 
-    private fun drawTiles(tiles: List<TileRenderInfo>) {
-        if (tiles.isEmpty()) return
+    private fun drawTilesWithSyncedDecorations(snapshot: FrameSnapshot, currentTarget: GfxRenderTarget?) {
+        val tiles = snapshot.tiles
         orderedTilesScratch.clear()
         var prevIndex = Int.MAX_VALUE
         var descendingSorted = true
@@ -1418,24 +1535,48 @@ class SceneRenderer(private val device: GfxDevice) {
             prevIndex = tile.index
             orderedTilesScratch.add(tile)
         }
-        if (orderedTilesScratch.isEmpty()) return
-        if (!descendingSorted) {
+        if (!descendingSorted && orderedTilesScratch.isNotEmpty()) {
             orderedTilesScratch.sortByDescending { it.index }
         }
 
-        device.bindPipeline(tilePipeline)
-        bindSharedTileUniforms()
+        syncedDecosScratch.clear()
+        for (item in snapshot.frontDecorations) {
+            if (item.syncFloorDepth) syncedDecosScratch.add(item)
+        }
+        if (syncedDecosScratch.size > 1) {
+            syncedDecosScratch.sortWith(
+                Comparator { a, b ->
+                    val fc = b.floor.compareTo(a.floor)
+                    if (fc != 0) fc else b.order.compareTo(a.order)
+                }
+            )
+        }
+
+        if (orderedTilesScratch.isEmpty() && syncedDecosScratch.isEmpty()) return
 
         tileRunScratch.clear()
         var runIndex = 0
         var currentKey: String? = null
         var currentMesh: TileMeshAsset? = null
         var lastTrackStyle: String? = null
+        var tilePipelineDirty = true
+        var syncedIdx = 0
+        val syncedCount = syncedDecosScratch.size
+
+        fun ensureTilePipeline() {
+            if (!tilePipelineDirty) return
+            device.setCamera(viewProj)
+            device.bindPipeline(tilePipeline)
+            bindSharedTileUniforms()
+            lastTrackStyle = null
+            tilePipelineDirty = false
+        }
 
         fun flushRun() {
             val mesh = currentMesh ?: return
             val count = tileRunScratch.count
             if (count <= 0) return
+            ensureTilePipeline()
             if (mesh.trackStyle != lastTrackStyle) {
                 bindBatchStyleUniforms(mesh.trackStyle)
                 lastTrackStyle = mesh.trackStyle
@@ -1454,8 +1595,24 @@ class SceneRenderer(private val device: GfxDevice) {
             tileRunScratch.clear()
         }
 
-        for (i in 0 until orderedTilesScratch.size) {
+        fun flushSyncedFloor(floor: Int) {
+            flushRun()
+            singleSyncSliceScratch.clear()
+            while (syncedIdx < syncedCount && syncedDecosScratch[syncedIdx].floor == floor) {
+                singleSyncSliceScratch.add(syncedDecosScratch[syncedIdx++])
+            }
+            if (singleSyncSliceScratch.isNotEmpty()) {
+                drawDecorations(snapshot, singleSyncSliceScratch, snapshot.decorationMasks, currentTarget, syncFilter = true)
+                tilePipelineDirty = true
+            }
+        }
+
+        val tileCount = orderedTilesScratch.size
+        for (i in 0 until tileCount) {
             val tile = orderedTilesScratch[i]
+            while (syncedIdx < syncedCount && syncedDecosScratch[syncedIdx].floor > tile.index) {
+                flushSyncedFloor(syncedDecosScratch[syncedIdx].floor)
+            }
             val key = shapeKey(tile)
             if (key != currentKey) {
                 flushRun()
@@ -1463,9 +1620,19 @@ class SceneRenderer(private val device: GfxDevice) {
                 currentMesh = tileMeshes.getOrPut(key) { createTileMeshAsset(tile) }
             }
             tileRunScratch.append(tile, tmpMat)
+
+            val nextTileIndex = if (i + 1 < tileCount) orderedTilesScratch[i + 1].index else Int.MIN_VALUE
+            while (syncedIdx < syncedCount && syncedDecosScratch[syncedIdx].floor > nextTileIndex) {
+                flushSyncedFloor(syncedDecosScratch[syncedIdx].floor)
+            }
         }
         flushRun()
+        while (syncedIdx < syncedCount) {
+            flushSyncedFloor(syncedDecosScratch[syncedIdx].floor)
+        }
         orderedTilesScratch.clear()
+        syncedDecosScratch.clear()
+        singleSyncSliceScratch.clear()
     }
 
     private fun drawHolds(holds: List<com.adoktl.play.HoldRenderState>) {
@@ -1588,6 +1755,8 @@ class SceneRenderer(private val device: GfxDevice) {
             } else {
                 device.setUniform1f("uUseTexture", 0f)
             }
+            device.setUniform1f("uMaskMode", 0f)
+            device.setUniform1f("uMaskCount", 0f)
             device.drawIndexed(planetMesh.indexCount, 1)
         }
     }
@@ -2157,4 +2326,26 @@ class SceneRenderer(private val device: GfxDevice) {
             )
         )
     }
+}
+
+internal fun computeHudFontHeightPx(
+    viewportWidth: Int,
+    viewportHeight: Int,
+    hud: HudOverlayState,
+    charAspect: Float
+): Float {
+    if (hud.baseFontHeightPx > 1f) return hud.baseFontHeightPx
+    var fontH = (viewportHeight * 0.044f).coerceIn(11f, 34f)
+    val marginX = if (hud.marginLeftPx > 0f) hud.marginLeftPx else (fontH * 0.6f).coerceIn(6f, 22f)
+    var maxSpanPerPx = 0f
+    for (line in hud.lines) {
+        if (line.text.isEmpty()) continue
+        val span = (line.text.length * 0.88f + 0.15f) * line.scale * charAspect
+        if (span > maxSpanPerPx) maxSpanPerPx = span
+    }
+    if (maxSpanPerPx > 0f && marginX * 2f + maxSpanPerPx * fontH > viewportWidth.toFloat()) {
+        val availW = (viewportWidth.toFloat() - marginX * 2f).coerceAtLeast(32f)
+        fontH = (availW / maxSpanPerPx).coerceAtLeast(8f)
+    }
+    return fontH
 }

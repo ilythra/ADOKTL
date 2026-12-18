@@ -96,6 +96,7 @@ internal class ObjectFloorTrack(
     private val glowEnabledSteps = ArrayList<StepKey<Boolean>>()
     private val iconOutlineSteps = ArrayList<StepKey<Boolean>>()
     private val graySetSpeedIconSteps = ArrayList<StepKey<Boolean>>()
+    private val setSpeedIconBpmSteps = ArrayList<StepKey<Double>>()
     private val glowColorKeys = ArrayList<GlowColorKey>()
 
     private data class GlowColorKey(
@@ -128,6 +129,13 @@ internal class ObjectFloorTrack(
         }
         if (isEventFieldSet(ev, "trackIcon")) {
             iconSteps.add(StepKey(start, parseIconName(ev["trackIcon"])))
+            if (!isEventFieldSet(ev, "trackSetSpeedIconBpm")) {
+                setSpeedIconBpmSteps.add(StepKey(start, 100.0))
+            }
+        }
+        if (isEventFieldSet(ev, "trackSetSpeedIconBpm")) {
+            val bpmVal = (ev["trackSetSpeedIconBpm"] as? Number)?.toDouble() ?: 100.0
+            setSpeedIconBpmSteps.add(StepKey(start, bpmVal))
         }
         if (isEventFieldSet(ev, "trackRedSwirl")) {
             redSwirlSteps.add(StepKey(start, isEnabled(ev["trackRedSwirl"], initialState.redSwirl)))
@@ -212,7 +220,7 @@ internal class ObjectFloorTrack(
         } else {
             val k = colorKeys[ckIdx]
             val targetFill = evalFill(k.toType, k.toC1, k.toC2, k.animDuration, t)
-            if (k.duration <= 0.0 || t >= k.start + k.duration || k.toType != "Single") {
+            if (k.duration <= 0.0 || t >= k.start + k.duration) {
                 targetFill
             } else {
                 val p = k.ease(((t - k.start) / k.duration).coerceIn(0.0, 1.0))
@@ -245,7 +253,7 @@ internal class ObjectFloorTrack(
         val iconType = when {
             gray -> FloorIconResolver.toGraySpeedIcon(mappedIcon)
             FloorIconResolver.isSpeedIcon(mappedIcon) -> {
-                val bpm = initialState.setSpeedIconBpm.coerceAtLeast(1e-3)
+                val bpm = evalStep(setSpeedIconBpmSteps, t, initialState.setSpeedIconBpm).coerceAtLeast(1e-3)
                 val beat = (60.0 / bpm) / initialState.pitch
                 val period = beat * 2.0
                 val phase = ((t % period) + period) % period

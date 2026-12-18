@@ -222,6 +222,9 @@ class FilterSlot(
     val fieldLogs: List<FilterLog>,
     val fieldMultipliers: FloatArray,
     val fieldKinds: List<String>, // "Float", "Int", "Color", "Vector2"
+    val defaultValues: Array<FloatArray> = Array(fieldNames.size) { i ->
+        if (fieldKinds.getOrNull(i) == "Color") floatArrayOf(1f, 1f, 1f, 1f) else FloatArray(4)
+    },
     initiallyEnabled: Boolean = false
 ) {
     val enabled = FilterSteps(initiallyEnabled)
@@ -319,51 +322,51 @@ class FilterTimeline private constructor(
             val intensityMap: ((Float) -> Float)? = null
         )
 
-        // Exact ADOUAC ForegroundOrder + IntensityMapOf
+        // Camera.prefab foreground filter pass order + IntensityMapOf
         private val FOREGROUND_ORDER = listOf(
-            LegacyOrderSpec("LightWater", FilterSlotKind.Filter, listOf("LightWater"), "Intensity", 2.4f, "Intensity") { it * 2.4f },
-            LegacyOrderSpec("Fisheye", FilterSlotKind.Filter, listOf("Fisheye"), "Distortion", 0.35f, "Distortion") { it },
-            LegacyOrderSpec("PixelSnow", FilterSlotKind.Filter, listOf("PixelSnow"), "Threshold", 1f, "Threshold") { 0.9f + 0.1f * it },
-            LegacyOrderSpec("BlurFocus", FilterSlotKind.Filter, listOf("BlurFocus"), "_Size", 5f, "_Size") { max(0.10001f, it) },
-            LegacyOrderSpec("OilPaint", FilterSlotKind.Filter, listOf("OilPaint"), "Value", 1f, "Value") { it },
-            LegacyOrderSpec("Blizzard", FilterSlotKind.Filter, listOf("Blizzard"), "_Speed", 1f, "_Speed") { it },
-            LegacyOrderSpec("Waves", FilterSlotKind.Filter, listOf("Waves"), "WaveIntensity", 32f, "WaveIntensity") { 10f * it },
-            LegacyOrderSpec("Glitch", FilterSlotKind.Filter, listOf("Glitch")),
-            LegacyOrderSpec("Arcade", FilterSlotKind.Filter, listOf("Arcade")),
+            LegacyOrderSpec("VHS", FilterSlotKind.Filter, listOf("VHS"), "TRACKING", 0.212f, "TRACKING") { 0.212f * it },
+            LegacyOrderSpec("Funk", FilterSlotKind.Filter, listOf("Funk")),
+            LegacyOrderSpec("LED", FilterSlotKind.Filter, listOf("LED"), "Size", 5f, "Size") { (5f * it).roundToInt().toFloat() },
             LegacyOrderSpec("Static", FilterSlotKind.Filter, listOf("Static"), "Fade", 1f, "Fade") { it },
+            LegacyOrderSpec("Fisheye", FilterSlotKind.Filter, listOf("Fisheye"), "Distortion", 0.35f, "Distortion") { it },
+            LegacyOrderSpec("FiftiesTV", FilterSlotKind.Filter, listOf("FiftiesTV")),
+            LegacyOrderSpec("EightiesTV", FilterSlotKind.Filter, listOf("EightiesTV")),
+            LegacyOrderSpec("Drawing", FilterSlotKind.Filter, listOf("Drawing"), "Fade_With_Original", 1f, "Fade_With_Original") { it.coerceIn(0f, 1f) },
+            LegacyOrderSpec("Arcade", FilterSlotKind.Filter, listOf("Arcade")),
+            LegacyOrderSpec("Compression", FilterSlotKind.Filter, listOf("Compression"), "Parasite", 3f, "Parasite") { 3f * it },
+            LegacyOrderSpec("Glitch", FilterSlotKind.Filter, listOf("Glitch")),
+            LegacyOrderSpec("Waves", FilterSlotKind.Filter, listOf("Waves"), "WaveIntensity", 32f, "WaveIntensity") { 10f * it },
+            LegacyOrderSpec("NightVision", FilterSlotKind.Filter, listOf("NightVision")),
+            LegacyOrderSpec("Pixelate", FilterSlotKind.Filter, listOf("Pixelate"), "_Pixelisation", 4f, "_Pixelisation") { 4f * it },
+            LegacyOrderSpec("Sepia", FilterSlotKind.Filter, listOf("Sepia"), "Intensity", 1f, "Intensity") { it },
+            LegacyOrderSpec("Grayscale", FilterSlotKind.Filter, listOf("Grayscale"), "Intensity", 1f, "Intensity") { it },
+            LegacyOrderSpec("Rain", FilterSlotKind.Filter, listOf("Rain"), "Intensity", 0.5f, "Intensity") { 0.5f * it },
+            LegacyOrderSpec("Invert", FilterSlotKind.Filter, listOf("Invert")),
+            LegacyOrderSpec("Weird3D", FilterSlotKind.Filter, listOf("Weird3D")),
+            LegacyOrderSpec("Blizzard", FilterSlotKind.Filter, listOf("Blizzard"), "_Speed", 1f, "_Speed") { it },
+            LegacyOrderSpec("Neon", FilterSlotKind.Filter, listOf("Neon"), "EdgeWeight", 7.5f),
+            LegacyOrderSpec("Handheld", FilterSlotKind.Filter, listOf("Handheld"), "Brightness", 0.2f),
+            LegacyOrderSpec("PixelSnow", FilterSlotKind.Filter, listOf("PixelSnow"), "Threshold", 1f, "Threshold") { 0.9f + 0.1f * it },
+            LegacyOrderSpec("MotionBlur", FilterSlotKind.MotionBlur, listOf("MotionBlur")),
+            LegacyOrderSpec("Grain", FilterSlotKind.Filter, listOf("Grain"), "Value", 32f, "Value") { 32f * it },
+            LegacyOrderSpec("Bloom", FilterSlotKind.Bloom, emptyList()),
+            LegacyOrderSpec("Aberration", FilterSlotKind.Filter, listOf("Aberration"), "Offset", 0.02f, "Offset") { it * 0.04f - 0.02f },
+            LegacyOrderSpec("ScreenTile", FilterSlotKind.ScreenTile, emptyList()),
+            LegacyOrderSpec("ScreenScroll", FilterSlotKind.ScreenScroll, emptyList()),
+            LegacyOrderSpec("Tunnel", FilterSlotKind.Tunnel, listOf("Tunnel")),
+            LegacyOrderSpec("HexagonBlack", FilterSlotKind.Filter, listOf("HexagonBlack"), "Value", 1f, "Value") { max(0.2f, it) },
+            LegacyOrderSpec("Posterize", FilterSlotKind.Filter, listOf("Posterize"), "Posterize", 64f, "Posterize") { it * 20f },
+            LegacyOrderSpec("Blur", FilterSlotKind.Filter, listOf("Blur"), "Amount", 2f, "Amount") { it * 2f },
+            LegacyOrderSpec("BlurFocus", FilterSlotKind.Filter, listOf("BlurFocus"), "_Size", 5f, "_Size") { max(0.10001f, it) },
+            LegacyOrderSpec("Sharpen", FilterSlotKind.Filter, listOf("Sharpen"), "Value2", 1f, "Value2") { it },
+            LegacyOrderSpec("Contrast", FilterSlotKind.Filter, listOf("Contrast"), "Contrast", 4.5f, "Contrast") { it + 1f },
+            LegacyOrderSpec("EdgeBlackLine", FilterSlotKind.Filter, listOf("EdgeBlackLine")),
+            LegacyOrderSpec("OilPaint", FilterSlotKind.Filter, listOf("OilPaint"), "Value", 1f, "Value") { it },
+            LegacyOrderSpec("WaterDrop", FilterSlotKind.Filter, listOf("WaterDrop"), "Distortion", 8f, "Distortion") { 64f + (8f - 64f) * it.coerceIn(0f, 1f) },
+            LegacyOrderSpec("LightWater", FilterSlotKind.Filter, listOf("LightWater"), "Intensity", 2.4f, "Intensity") { it * 2.4f },
             LegacyOrderSpec("SuperDot", FilterSlotKind.Filter, listOf("SuperDot")),
             LegacyOrderSpec("GaussianBlur", FilterSlotKind.Filter, listOf("GaussianBlur"), "Size", 1f, "Size") { it },
-            LegacyOrderSpec("Sepia", FilterSlotKind.Filter, listOf("Sepia"), "Intensity", 1f, "Intensity") { it },
-            LegacyOrderSpec("HexagonBlack", FilterSlotKind.Filter, listOf("HexagonBlack"), "Value", 1f, "Value") { max(0.2f, it) },
-            LegacyOrderSpec("Compression", FilterSlotKind.Filter, listOf("Compression"), "Parasite", 3f, "Parasite") { 3f * it },
-            LegacyOrderSpec("Sharpen", FilterSlotKind.Filter, listOf("Sharpen"), "Value2", 1f, "Value2") { it },
-            LegacyOrderSpec("Rain", FilterSlotKind.Filter, listOf("Rain"), "Intensity", 0.5f, "Intensity") { 0.5f * it },
-            LegacyOrderSpec("Funk", FilterSlotKind.Filter, listOf("Funk")),
-            LegacyOrderSpec("Pixelate", FilterSlotKind.Filter, listOf("Pixelate"), "_Pixelisation", 4f, "_Pixelisation") { 4f * it },
-            LegacyOrderSpec("ScreenTile", FilterSlotKind.ScreenTile, emptyList()),
-            LegacyOrderSpec("WaterDrop", FilterSlotKind.Filter, listOf("WaterDrop"), "Distortion", 8f, "Distortion") { 64f + (8f - 64f) * it.coerceIn(0f, 1f) },
-            LegacyOrderSpec("Handheld", FilterSlotKind.Filter, listOf("Handheld"), "Brightness", 0.2f),
-            LegacyOrderSpec("Petals", FilterSlotKind.Petals, listOf("Petals", "PetalsInstant")),
-            LegacyOrderSpec("Invert", FilterSlotKind.Filter, listOf("Invert")),
-            LegacyOrderSpec("Tunnel", FilterSlotKind.Tunnel, listOf("Tunnel")),
-            LegacyOrderSpec("Grain", FilterSlotKind.Filter, listOf("Grain"), "Value", 32f, "Value") { 32f * it },
-            LegacyOrderSpec("Grayscale", FilterSlotKind.Filter, listOf("Grayscale"), "Intensity", 1f, "Intensity") { it },
-            LegacyOrderSpec("EightiesTV", FilterSlotKind.Filter, listOf("EightiesTV")),
-            LegacyOrderSpec("Bloom", FilterSlotKind.Bloom, emptyList()),
-            LegacyOrderSpec("EdgeBlackLine", FilterSlotKind.Filter, listOf("EdgeBlackLine")),
-            LegacyOrderSpec("NightVision", FilterSlotKind.Filter, listOf("NightVision")),
-            LegacyOrderSpec("Blur", FilterSlotKind.Filter, listOf("Blur"), "Amount", 2f, "Amount") { it * 2f },
-            LegacyOrderSpec("ScreenScroll", FilterSlotKind.ScreenScroll, emptyList()),
-            LegacyOrderSpec("Aberration", FilterSlotKind.Filter, listOf("Aberration"), "Offset", 0.02f, "Offset") { it * 0.04f - 0.02f },
-            LegacyOrderSpec("FiftiesTV", FilterSlotKind.Filter, listOf("FiftiesTV")),
-            LegacyOrderSpec("LED", FilterSlotKind.Filter, listOf("LED"), "Size", 5f, "Size") { (5f * it).roundToInt().toFloat() },
-            LegacyOrderSpec("Neon", FilterSlotKind.Filter, listOf("Neon"), "EdgeWeight", 7.5f),
-            LegacyOrderSpec("VHS", FilterSlotKind.Filter, listOf("VHS"), "TRACKING", 0.212f, "TRACKING") { 0.212f * it },
-            LegacyOrderSpec("Contrast", FilterSlotKind.Filter, listOf("Contrast"), "Contrast", 4.5f, "Contrast") { it + 1f },
-            LegacyOrderSpec("Posterize", FilterSlotKind.Filter, listOf("Posterize"), "Posterize", 64f, "Posterize") { it * 20f },
-            LegacyOrderSpec("Drawing", FilterSlotKind.Filter, listOf("Drawing"), "Fade_With_Original", 1f, "Fade_With_Original") { it.coerceIn(0f, 1f) },
-            LegacyOrderSpec("MotionBlur", FilterSlotKind.MotionBlur, listOf("MotionBlur")),
-            LegacyOrderSpec("Weird3D", FilterSlotKind.Filter, listOf("Weird3D"))
+            LegacyOrderSpec("Petals", FilterSlotKind.Petals, listOf("Petals", "PetalsInstant"))
         )
 
         private fun defaultIntensity(filter: String): Float = when (filter) {
@@ -400,14 +403,81 @@ class FilterTimeline private constructor(
                 return raw as Map<String, Any?>
             }
             if (raw is String && raw.isNotBlank()) {
+                val trimmed = raw.trim()
+                val json = if (trimmed.startsWith('{')) trimmed else "{$trimmed}"
                 return try {
                     @Suppress("UNCHECKED_CAST")
-                    (StringParser().parse("{$raw}") as? Map<String, Any?>) ?: emptyMap()
+                    (StringParser().parse(json) as? Map<String, Any?>) ?: emptyMap()
                 } catch (_: Exception) {
                     emptyMap()
                 }
             }
             return emptyMap()
+        }
+
+        private val INT_FILTER_FIELDS = setOf(
+            "FastFilter", "Posterize", "Mode", "Type", "Preset", "Quality", "ColorMode", "Method"
+        )
+
+        private fun defaultAdvancedField(filterName: String, fieldName: String, rawSample: Any?): FloatArray {
+            val stripped = filterName
+                .removePrefix("CameraFilterPackLegacy_")
+                .removePrefix("CameraFilterPack_")
+            return when {
+                stripped.equals("TV_Vignetting", true) -> when (fieldName) {
+                    "Vignetting" -> floatArrayOf(1f, 0f, 0f, 0f)
+                    "VignettingFull", "VignettingDirt" -> floatArrayOf(0f, 0f, 0f, 0f)
+                    "VignettingColor" -> floatArrayOf(0f, 0f, 0f, 1f)
+                    else -> if (rawSample is String) floatArrayOf(1f, 1f, 1f, 1f) else FloatArray(4)
+                }
+                stripped.equals("Color_RGB", true) && fieldName == "ColorRGB" ->
+                    floatArrayOf(1f, 1f, 1f, 1f)
+                stripped.equals("Color_Adjust_ColorRGB", true) || stripped.equals("Colors_Adjust_ColorRGB", true) ->
+                    FloatArray(4)
+                (stripped.equals("Color_BrightContrastSaturation", true) || stripped.equals("Colors_Brightness", true)) &&
+                    fieldName in setOf("Brightness", "_Brightness", "Saturation", "Contrast") ->
+                    floatArrayOf(1f, 0f, 0f, 0f)
+                stripped.equals("Colors_HSV", true) -> when (fieldName) {
+                    "_Saturation", "Saturation", "_ValueBrightness", "ValueBrightness" -> floatArrayOf(1f, 0f, 0f, 0f)
+                    else -> FloatArray(4)
+                }
+                stripped.equals("Colors_HUE_Rotate", true) && fieldName == "Speed" ->
+                    floatArrayOf(10f, 0f, 0f, 0f)
+                stripped.equals("Blur_BlurArea", true) || stripped.equals("Blur_BlurArea2", true) -> when (fieldName) {
+                    "BlurAmount", "Amount" -> floatArrayOf(1f, 0f, 0f, 0f)
+                    "Size" -> floatArrayOf(0.5f, 0f, 0f, 0f)
+                    else -> FloatArray(4)
+                }
+                stripped.equals("Glow_Glow", true) || stripped.equals("Glow_Glow_Color", true) || stripped.equals("Blur_Bloom", true) -> when (fieldName) {
+                    "Amount" -> floatArrayOf(4f, 0f, 0f, 0f)
+                    "FastFilter" -> floatArrayOf(4f, 0f, 0f, 0f)
+                    "Threshold" -> floatArrayOf(0.5f, 0f, 0f, 0f)
+                    "Intensity" -> floatArrayOf(2.25f, 0f, 0f, 0f)
+                    "GlowColor", "_Color", "Color" -> floatArrayOf(1f, 1f, 1f, 1f)
+                    else -> FloatArray(4)
+                }
+                stripped.equals("TV_VcrDistortion", true) && fieldName == "Distortion" ->
+                    floatArrayOf(1f, 0f, 0f, 0f)
+                (stripped.equals("Distortion_Dream", true) || stripped.equals("Distortion_Dream2", true)) && fieldName == "Distortion" ->
+                    floatArrayOf(1.5f, 0f, 0f, 0f)
+                stripped.equals("FX_Drunk", true) || stripped.equals("FX_Drunk2", true) -> when (fieldName) {
+                    "Value" -> floatArrayOf(6f, 0f, 0f, 0f)
+                    "Speed" -> floatArrayOf(1.2f, 0f, 0f, 0f)
+                    else -> FloatArray(4)
+                }
+                stripped.equals("Atmosphere_Fog", true) && fieldName == "FogColor" ->
+                    floatArrayOf(0.2f, 0.2f, 0.2f, 1f)
+                stripped.equals("Distortion_ShockWave", true) && (fieldName == "Speed" || fieldName == "Size") ->
+                    floatArrayOf(1f, 0f, 0f, 0f)
+                stripped.equals("Vision_Tunnel", true) -> when (fieldName) {
+                    "Value" -> floatArrayOf(0.6f, 0f, 0f, 0f)
+                    "Value2" -> floatArrayOf(0.1f, 0f, 0f, 0f)
+                    "Intensity" -> floatArrayOf(1f, 0f, 0f, 0f)
+                    else -> if (rawSample is String) floatArrayOf(0f, 0f, 0f, 1f) else FloatArray(4)
+                }
+                rawSample is String -> floatArrayOf(1f, 1f, 1f, 1f)
+                else -> FloatArray(4)
+            }
         }
 
         private class LegacyEntry(val slot: FilterSlot, val intensity: FilterLog) {
@@ -480,15 +550,22 @@ class FilterTimeline private constructor(
                 val fieldNames = mergedProps.keys
                     .map { it.removePrefix("filter_") }
                     .sorted()
-                val fieldLogs = fieldNames.map { fn ->
-                    val stripped = name.removePrefix("CameraFilterPackLegacy_").removePrefix("CameraFilterPack_")
-                    val init = when {
-                        mergedProps["filter_$fn"] is String -> 1f
-                        stripped.equals("Color_BrightContrastSaturation", true) &&
-                            fn in setOf("Brightness", "Saturation", "Contrast") -> 1f
-                        else -> 0f
+                val defaultValues = Array(fieldNames.size) { idx ->
+                    val fn = fieldNames[idx]
+                    defaultAdvancedField(name, fn, mergedProps["filter_$fn"])
+                }
+                val fieldLogs = List(fieldNames.size) { idx ->
+                    val d = defaultValues[idx]
+                    FilterLog(d[0], d[1], d[2], d[3])
+                }
+                val kinds = fieldNames.map { fn ->
+                    val raw = mergedProps["filter_$fn"]
+                    when {
+                        raw is String -> "Color"
+                        raw is List<*> -> "Vector2"
+                        fn in INT_FILTER_FIELDS -> "Int"
+                        else -> "Float"
                     }
-                    FilterLog(init, init, init, init)
                 }
                 val mults = FloatArray(fieldNames.size) { idx ->
                     val fn = fieldNames[idx]
@@ -496,19 +573,12 @@ class FilterTimeline private constructor(
                     when {
                         raw is String -> 1f // Color hex
                         raw is List<*> -> 1f // Vector2
+                        kinds[idx] == "Int" -> 1f
                         fn.contains("rotation", ignoreCase = true) -> 1f
                         else -> 100f
                     }
                 }
-                val kinds = fieldNames.map { fn ->
-                    val raw = mergedProps["filter_$fn"]
-                    when {
-                        raw is String -> "Color"
-                        raw is List<*> -> "Vector2"
-                        else -> "Float"
-                    }
-                }
-                val slot = FilterSlot(FilterSlotKind.Filter, plane, name, fieldNames, fieldLogs, mults, kinds)
+                val slot = FilterSlot(FilterSlotKind.Filter, plane, name, fieldNames, fieldLogs, mults, kinds, defaultValues)
                 advMap[key] = AdvancedEntry(slot)
                 if (plane == FilterPlane.Foreground) fg.add(slot) else bg.add(slot)
             }
@@ -633,12 +703,13 @@ class FilterTimeline private constructor(
                 val raw = props["filter_$fn"]
                 val kind = slot.fieldKinds[i]
                 val mult = slot.fieldMultipliers[i]
+                val def = slot.defaultValues[i]
                 var t0 = 0f; var t1 = 0f; var t2 = 0f; var t3 = 0f
                 when {
                     raw == null -> if (c.initialized) {
                         t0 = curBuf[0]; t1 = curBuf[1]; t2 = curBuf[2]; t3 = curBuf[3]
-                    } else if (kind == "Color") {
-                        t0 = 1f; t1 = 1f; t2 = 1f; t3 = 1f
+                    } else {
+                        t0 = def[0]; t1 = def[1]; t2 = def[2]; t3 = def[3]
                     }
                     kind == "Color" && raw is String -> {
                         val argb = ColorUtil.parse(raw)
@@ -649,15 +720,18 @@ class FilterTimeline private constructor(
                         t0 = (raw.getOrNull(0) as? Number)?.toFloat() ?: 0f
                         t1 = (raw.getOrNull(1) as? Number)?.toFloat() ?: 0f
                     }
+                    kind == "Int" && raw is Number -> {
+                        t0 = kotlin.math.truncate(raw.toFloat())
+                    }
                     raw is Number -> t0 = raw.toFloat() / mult
                 }
                 if (duration <= 0.0) {
                     log.set(s, t0, t1, t2, t3)
                 } else {
-                    val f0 = if (c.initialized && compOn) curBuf[0] else if (kind == "Color") 1f else 0f
-                    val f1 = if (c.initialized && compOn) curBuf[1] else if (kind == "Color") 1f else 0f
-                    val f2 = if (c.initialized && compOn) curBuf[2] else if (kind == "Color") 1f else 0f
-                    val f3 = if (c.initialized && compOn) curBuf[3] else if (kind == "Color") 1f else 0f
+                    val f0 = if (c.initialized && compOn) curBuf[0] else def[0]
+                    val f1 = if (c.initialized && compOn) curBuf[1] else def[1]
+                    val f2 = if (c.initialized && compOn) curBuf[2] else def[2]
+                    val f3 = if (c.initialized && compOn) curBuf[3] else def[3]
                     val prevTid = c.tweens[fn] ?: -1
                     if (prevTid >= 0) log.complete(prevTid, s)
                     c.tweens[fn] = log.tween(s, duration, ease, kind == "Int", f0, f1, f2, f3, t0, t1, t2, t3)

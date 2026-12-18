@@ -63,7 +63,8 @@ enum class DecorationKind {
     Text,
     Floor,
     Planet,
-    Particle
+    Particle,
+    PlayerBubble
 }
 
 enum class DecorationPlanetLook {
@@ -114,7 +115,8 @@ enum class DecorationChannel {
     OriginalHeight,
     OriginalImage,
     CropPivotX,
-    CropPivotY
+    CropPivotY,
+    PlanetLook
 }
 
 data class DecorationInfo(
@@ -217,12 +219,7 @@ class DecorationTimeline private constructor(
             val decorations = allDecoActions.filter { d ->
                 val raw = d.rawData
                 val active = isEventActive(raw)
-                val objType = raw["objectType"]
-                val isPlayerBubble = d.eventType == "AddObject" && (
-                    (objType as? String)?.equals("PlayerBubble", ignoreCase = true) == true ||
-                        (objType is Number && objType.toInt() == 2)
-                    )
-                active && !isPlayerBubble && (
+                active && (
                     d.eventType == "AddDecoration" ||
                         d.eventType == "AddText" ||
                         d.eventType == "AddObject" ||
@@ -262,7 +259,13 @@ class DecorationTimeline private constructor(
                         val obj = raw["objectType"]
                         val isPlanet = (obj as? String)?.equals("Planet", ignoreCase = true) == true ||
                             (obj is Number && obj.toInt() == 1)
-                        if (isPlanet) DecorationKind.Planet else DecorationKind.Floor
+                        val isBubble = (obj as? String)?.equals("PlayerBubble", ignoreCase = true) == true ||
+                            (obj is Number && obj.toInt() == 2)
+                        when {
+                            isPlanet -> DecorationKind.Planet
+                            isBubble -> DecorationKind.PlayerBubble
+                            else -> DecorationKind.Floor
+                        }
                     }
                     else -> DecorationKind.Image
                 }
@@ -379,6 +382,7 @@ class DecorationTimeline private constructor(
                 initial[b + DecorationChannel.MaskRange.ordinal] = if (isEnabled(raw["useMaskingDepth"], false)) 1f else 0f
                 initial[b + DecorationChannel.MaskFront.ordinal] = ((raw["maskingFrontDepth"] as? Number)?.toInt() ?: -1).toFloat()
                 initial[b + DecorationChannel.MaskBack.ordinal] = ((raw["maskingBackDepth"] as? Number)?.toInt() ?: -1).toFloat()
+                initial[b + DecorationChannel.PlanetLook.ordinal] = planetLook.ordinal.toFloat()
 
                 for (tag in parseTags(raw["tag"] as? String)) {
                     val list = byTag.getOrPut(tag) { ArrayList() }
@@ -401,8 +405,15 @@ class DecorationTimeline private constructor(
                 val expanded = EventInstances.expand(level.actions, chart, pitch) { a ->
                     val t = a.eventType
                     t == "MoveDecorations" || t == "SetText" || t == "SetObject"
-                }.sortedWith(compareBy<ExpandedEventInstance>({ it.rawStartTime }, { it.fileOrder }))
+                }.sortedWith(
+                    compareBy<ExpandedEventInstance>(
+                        { it.rawStartTime },
+                        { if (it.eventType == "SetObject") 1 else 0 },
+                        { it.fileOrder }
+                    )
+                )
 
+                val linear = resolveEaseFunction(null)
                 val seen = HashSet<Int>()
                 val targets = ArrayList<Int>()
                 for (inst in expanded) {
@@ -424,7 +435,7 @@ class DecorationTimeline private constructor(
                     when (inst.eventType) {
                         "SetText" -> {
                             val tid = txtId((ev["decText"] as? String) ?: "").toFloat()
-                            val step = DecoFloatKey(start, 0.0, resolveEaseFunction(null), tid)
+                            val step = DecoFloatKey(start, 0.0, linear, tid)
                             for (d in targets) {
                                 if (infos[d].kind == DecorationKind.Text) {
                                     addKey(lists, d * CHANNEL_COUNT + DecorationChannel.Text.ordinal, step)
@@ -432,11 +443,21 @@ class DecorationTimeline private constructor(
                             }
                         }
                         "SetObject" -> {
+                            val objTargets = targets.filter {
+                                val k = infos[it].kind
+                                k == DecorationKind.Floor || k == DecorationKind.Planet
+                            }
+                            if (objTargets.isEmpty()) continue
+                            applyMove(
+                                infos, curPlacement, initial, lists, chart, tileSize, pxPerUnit,
+                                start, duration, ease, ev, objTargets, ::imgId
+                            )
                             val opUsed = isEventFieldSet(ev, "trackOpacity")
+                            val lookUsed = isEventFieldSet(ev, "planetColorType")
                             val colUsed = isEventFieldSet(ev, "planetColor")
                             val opVal = ((ev["trackOpacity"] as? Number)?.toFloat() ?: 100f) / 100f
-                            val pCol = ColorUtil.parse(ev["planetColor"] as? String ?: "ff0000")
-                            for (d in targets) {
+                            val explicitLook = if (lookUsed) DecorationPlanetLook.fromRaw(ev["planetColorType"]) else null
+                            for (d in objTargets) {
                                 val db = d * CHANNEL_COUNT
                                 if (infos[d].kind == DecorationKind.Floor) {
                                     if (opUsed) {
@@ -444,13 +465,29 @@ class DecorationTimeline private constructor(
                                     }
                                     floorTracks[d]?.applySetObject(start, duration, ease, ev, pitch)
                                 }
-                                if (infos[d].kind == DecorationKind.Planet &&
-                                    infos[d].planetLook == DecorationPlanetLook.Custom && colUsed
-                                ) {
-                                    addKey(lists, db + DecorationChannel.ColorR.ordinal, DecoFloatKey(start, duration, ease, ColorUtil.red(pCol)))
-                                    addKey(lists, db + DecorationChannel.ColorG.ordinal, DecoFloatKey(start, duration, ease, ColorUtil.green(pCol)))
-                                    addKey(lists, db + DecorationChannel.ColorB.ordinal, DecoFloatKey(start, duration, ease, ColorUtil.blue(pCol)))
-                                    addKey(lists, db + DecorationChannel.ColorA.ordinal, DecoFloatKey(start, duration, ease, ColorUtil.alpha(pCol)))
+                                if (infos[d].kind == DecorationKind.Planet) {
+                                    if (opUsed) {
+                                        addKey(lists, db + DecorationChannel.Opacity.ordinal, DecoFloatKey(start, duration, ease, opVal))
+                                    }
+                                    val nextLook = explicitLook ?: if (colUsed) DecorationPlanetLook.Custom else null
+                                    if (nextLook != null) {
+                                        addKey(
+                                            lists,
+                                            db + DecorationChannel.PlanetLook.ordinal,
+                                            DecoFloatKey(start, 0.0, linear, nextLook.ordinal.toFloat())
+                                        )
+                                    }
+                                    if (colUsed || (explicitLook != null && explicitLook != DecorationPlanetLook.Custom)) {
+                                        val targetCol = if (colUsed) {
+                                            ColorUtil.parse(ev["planetColor"] as? String ?: "ff0000")
+                                        } else {
+                                            planetColorOf(nextLook!!, ev)
+                                        }
+                                        addKey(lists, db + DecorationChannel.ColorR.ordinal, DecoFloatKey(start, duration, ease, ColorUtil.red(targetCol)))
+                                        addKey(lists, db + DecorationChannel.ColorG.ordinal, DecoFloatKey(start, duration, ease, ColorUtil.green(targetCol)))
+                                        addKey(lists, db + DecorationChannel.ColorB.ordinal, DecoFloatKey(start, duration, ease, ColorUtil.blue(targetCol)))
+                                        addKey(lists, db + DecorationChannel.ColorA.ordinal, DecoFloatKey(start, duration, ease, ColorUtil.alpha(targetCol)))
+                                    }
                                 }
                             }
                         }
@@ -640,7 +677,7 @@ class DecorationTimeline private constructor(
                         addKey(lists, b + DecorationChannel.CropPivotY.ordinal, DecoFloatKey(start, 0.0, linear, cropY / pxPerUnit))
                     }
                 }
-                if (imageUsed) {
+                if (imageUsed && info.kind == DecorationKind.Image) {
                     addKey(lists, b + DecorationChannel.Image.ordinal, DecoFloatKey(start, 0.0, linear, imgIdx))
                 }
             }

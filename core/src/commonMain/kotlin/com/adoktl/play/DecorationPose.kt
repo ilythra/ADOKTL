@@ -50,7 +50,8 @@ data class DecorationRenderItem(
     val planetLook: DecorationPlanetLook = DecorationPlanetLook.DefaultRed,
     val floorRender: FloorObjectRender? = null,
     val syncFloorDepth: Boolean = false,
-    val rawOpacity: Float = 1f
+    val rawOpacity: Float = 1f,
+    val floor: Int = 0
 )
 
 /**
@@ -84,6 +85,7 @@ object DecorationPose {
 
         for (d in 0 until timeline.count) {
             val info = timeline.infos[d]
+            if (info.kind == DecorationKind.PlayerBubble || info.kind == DecorationKind.Particle) continue
             val vis = timeline.evaluate(d, DecorationChannel.Visible, time) > 0.5f
             val masking = DecorationMasking.entries.getOrElse(
                 timeline.evaluate(d, DecorationChannel.Masking, time).roundToInt()
@@ -185,13 +187,18 @@ object DecorationPose {
             val floorRender = if (info.kind == DecorationKind.Floor) timeline.evaluateFloorObject(d, time) else null
             val floorColorAlpha = floorRender?.colorAlpha ?: 1f
             val alpha = when (info.kind) {
-                DecorationKind.Planet -> (if (vis) ca else 0f).coerceIn(0f, 1f)
-                DecorationKind.Floor -> (if (vis) op.coerceIn(0f, 1f) * floorColorAlpha else 0f).coerceIn(0f, 1f)
+                DecorationKind.Planet -> (if (vis) ca * op * floorOpacity else 0f).coerceIn(0f, 1f)
+                DecorationKind.Floor -> (if (vis) op.coerceIn(0f, 1f) * floorColorAlpha * floorOpacity else 0f).coerceIn(0f, 1f)
                 else -> (ca * op * floorOpacity).coerceIn(0f, 1f)
             }
-            val rawFloorOp = if (vis) op else 0f
+            val rawFloorOp = (if (vis) op * floorOpacity else 0f).coerceAtLeast(0f)
             val glowVisible = info.kind == DecorationKind.Floor && floorRender?.glowEnabled == true &&
                 rawFloorOp > 0.0005f && ((floorRender.glowColor ushr 24) and 0xFF) > 0
+            val planetLook = if (info.kind == DecorationKind.Planet) {
+                DecorationPlanetLook.entries.getOrElse(
+                    timeline.evaluate(d, DecorationChannel.PlanetLook, time).roundToInt()
+                ) { info.planetLook }
+            } else info.planetLook
             val depth = if (info.syncFloorDepth) 0 else timeline.evaluate(d, DecorationChannel.Depth, time).roundToInt()
 
             val item = DecorationRenderItem(
@@ -222,15 +229,16 @@ object DecorationPose {
                 maskFront = timeline.evaluate(d, DecorationChannel.MaskFront, time).roundToInt(),
                 maskBack = timeline.evaluate(d, DecorationChannel.MaskBack, time).roundToInt(),
                 smoothing = info.smoothing,
-                visible = vis && (alpha > 0.0005f || glowVisible || info.kind == DecorationKind.Planet),
-                planetLook = info.planetLook,
+                visible = vis && (alpha > 0.0005f || glowVisible),
+                planetLook = planetLook,
                 floorRender = floorRender,
                 syncFloorDepth = info.syncFloorDepth,
-                rawOpacity = rawFloorOp
+                rawOpacity = rawFloorOp,
+                floor = info.floor
             )
 
             if (isMask && vis) outMasks.add(item)
-            if (item.visible && !isMask && info.kind != DecorationKind.Particle) {
+            if (item.visible && !isMask) {
                 if (!info.syncFloorDepth && depth >= 0) outBack.add(item) else outFront.add(item)
             }
         }

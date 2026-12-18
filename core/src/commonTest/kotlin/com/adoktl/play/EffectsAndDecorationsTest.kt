@@ -332,12 +332,12 @@ class EffectsAndDecorationsTest {
         assertTrue(fg.indexOf(gs) < fg.indexOf(ct))
         assertEquals(0.25f, gs.intensity, 0.02f)
 
-        // ScreenTile -> Bloom -> ScreenScroll sentinel slots are always emitted in FOREGROUND_ORDER
+        // Bloom -> ScreenTile -> ScreenScroll sentinel slots follow Camera.prefab pass order
         val stIdx = fg.indexOfFirst { it.kind == FilterSlotKind.ScreenTile }
         val blIdx = fg.indexOfFirst { it.kind == FilterSlotKind.Bloom }
         val scIdx = fg.indexOfFirst { it.kind == FilterSlotKind.ScreenScroll }
-        assertTrue(stIdx in 0 until blIdx)
-        assertTrue(blIdx in 0 until scIdx)
+        assertTrue(blIdx in 0 until stIdx)
+        assertTrue(stIdx in 0 until scIdx)
 
         val rgbBg = bg.single()
         assertEquals("CameraFilterPack_Color_RGB", rgbBg.name)

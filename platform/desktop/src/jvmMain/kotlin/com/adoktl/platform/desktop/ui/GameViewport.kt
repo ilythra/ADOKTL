@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -47,7 +48,10 @@ import com.adoktl.settings.AppSettings
 import com.adoktl.ui.LevelLoadingDialog
 import com.adoktl.ui.TexturePromptChoice
 import com.adoktl.ui.TimelinePanel
+import com.adoktl.ui.fitStageToAspect
+import com.adoktl.ui.landscapeScreenAspect
 import java.awt.BorderLayout
+import java.awt.Toolkit
 import javax.swing.JPanel
 
 @Composable
@@ -133,9 +137,15 @@ fun GameViewport(
                 }
             }
     ) {
-        // Center GL Viewport: stays mounted at 1dp (black corner) during final GPU upload/warm-up
-        // so LevelLoadingDialog stays visible until every texture & shader is ready (zero white screen).
-        Box(
+        // Center GL Viewport: fills remaining area with black bars while the active stage preserves
+        // the monitor's screen aspect ratio when non-fullscreen (or fills entirely when fullscreen).
+        val screenAspect = remember {
+            runCatching {
+                val screen = Toolkit.getDefaultToolkit().screenSize
+                landscapeScreenAspect(screen.width, screen.height)
+            }.getOrDefault(16f / 9f)
+        }
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -143,6 +153,14 @@ fun GameViewport(
             contentAlignment = Alignment.Center
         ) {
             val showCanvasFull = session.ready && !loadState.visible && !overlayBlocking
+            val canvasModifier = when {
+                !showCanvasFull -> Modifier.size(1.dp).align(Alignment.BottomEnd)
+                isFullscreen -> Modifier.fillMaxSize()
+                else -> {
+                    val (stageW, stageH) = fitStageToAspect(maxWidth.value, maxHeight.value, screenAspect)
+                    Modifier.size(stageW.dp, stageH.dp)
+                }
+            }
             SwingPanel(
                 factory = {
                     JPanel(BorderLayout()).apply {
@@ -170,11 +188,7 @@ fun GameViewport(
                     }
                     if (session.ready) session.startRenderLoop()
                 },
-                modifier = if (showCanvasFull) {
-                    Modifier.fillMaxSize()
-                } else {
-                    Modifier.size(1.dp).align(Alignment.BottomEnd)
-                }
+                modifier = canvasModifier
             )
             if (loadState.visible) {
                 LevelLoadingDialog(

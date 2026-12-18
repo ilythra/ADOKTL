@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,7 +44,9 @@ import com.adoktl.settings.AppSettings
 import com.adoktl.ui.LevelLoadingDialog
 import com.adoktl.ui.TexturePromptChoice
 import com.adoktl.ui.TimelinePanel
+import com.adoktl.ui.fitStageToAspect
 import com.adoktl.ui.i18n.LocalStrings
+import com.adoktl.ui.landscapeScreenAspect
 import kotlin.math.abs
 
 @Composable
@@ -107,12 +110,16 @@ fun AndroidGameViewport(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
     ) {
-        Box(
+        val context = LocalContext.current
+        val screenAspect = remember(context) {
+            val dm = context.resources.displayMetrics
+            landscapeScreenAspect(dm.widthPixels, dm.heightPixels)
+        }
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .background(Color.Black)
-                .onSizeChanged { viewportHeightPx = it.height.coerceAtLeast(1) }
                 .pointerInput(session, hudState.state, hudState.manualMode, viewportHeightPx) {
                     detectTransformGestures { _, pan, zoom, _ ->
                         if (!session.ready || overlayBlocking || loadState.visible) return@detectTransformGestures
@@ -147,6 +154,14 @@ fun AndroidGameViewport(
             contentAlignment = Alignment.Center
         ) {
             val showSurfaceFull = session.ready && !loadState.visible && !overlayBlocking
+            val surfaceModifier = when {
+                !showSurfaceFull -> Modifier.size(1.dp).align(Alignment.BottomEnd)
+                isFullscreen -> Modifier.fillMaxSize()
+                else -> {
+                    val (stageW, stageH) = fitStageToAspect(maxWidth.value, maxHeight.value, screenAspect)
+                    Modifier.size(stageW.dp, stageH.dp)
+                }
+            }.onSizeChanged { viewportHeightPx = it.height.coerceAtLeast(1) }
             AndroidView(
                 factory = { ctx ->
                     GLSurfaceView(ctx).apply {
@@ -163,11 +178,7 @@ fun AndroidGameViewport(
                     val targetVis = if (overlayBlocking) View.INVISIBLE else View.VISIBLE
                     if (view.visibility != targetVis) view.visibility = targetVis
                 },
-                modifier = if (showSurfaceFull) {
-                    Modifier.fillMaxSize()
-                } else {
-                    Modifier.size(1.dp).align(Alignment.BottomEnd)
-                }
+                modifier = surfaceModifier
             )
 
             if (isFullscreen && showSurfaceFull) {
