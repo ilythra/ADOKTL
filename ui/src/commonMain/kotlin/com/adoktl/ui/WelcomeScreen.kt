@@ -7,20 +7,28 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -31,7 +39,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -40,14 +47,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.adoktl.resources.ResourcePackManager
-import com.adoktl.resources.ResourceSource
 import com.adoktl.ui.components.CardGroup
-import com.adoktl.ui.components.CardGroupBadge
 import com.adoktl.ui.components.CardGroupIcon
 import com.adoktl.ui.components.ExpressiveIconButton
 import com.adoktl.ui.components.ExpressiveMorphShape
@@ -57,7 +62,7 @@ import com.adoktl.ui.theme.AdoktlColors
 import com.adoktl.ui.theme.AdoktlMotion
 import com.adoktl.version.BuildVersion
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun WelcomeScreen(
     onOpenLevel: () -> Unit,
@@ -66,7 +71,6 @@ fun WelcomeScreen(
     recentFiles: List<String>
 ) {
     val strings = LocalStrings.current
-    val resourceState by ResourcePackManager.state.collectAsState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     var heroEmblemStep by remember { mutableIntStateOf(0) }
@@ -189,38 +193,27 @@ fun WelcomeScreen(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = strings.welcomeSubtitle,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        if (resourceState.source == ResourceSource.EXTERNAL ||
-                                            resourceState.source == ResourceSource.BUNDLED
-                                        ) {
-                                            val badgeText = if (resourceState.source == ResourceSource.EXTERNAL) {
-                                                strings.resourceBadgeExternal
-                                            } else {
-                                                strings.resourceBadgeBundled
-                                            }
-                                            CardGroupBadge(
-                                                text = badgeText,
-                                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer
-                                            )
-                                        }
-                                    }
+                                    Text(
+                                        text = strings.welcomeSubtitle,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
                                     Text(
                                         text = strings.openLevelSubtitle,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                            }
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FormatSupportPill(icon = Icons.Default.AudioFile, label = ".adofai")
+                                FormatSupportPill(icon = Icons.Default.FolderZip, label = ".zip")
+                                FormatSupportPill(icon = Icons.Default.Archive, label = ".ilytx")
                             }
 
                             ExpressivePillButton(
@@ -256,13 +249,27 @@ fun WelcomeScreen(
                         } else {
                             recentFiles.forEach { path ->
                                 val cleanTitle = path.replace('\\', '/').substringAfterLast('/')
+                                val lowerPath = path.lowercase()
+                                val recentIcon = when {
+                                    ".zip" in lowerPath -> Icons.Default.FolderZip
+                                    lowerPath.endsWith(".ilytx") -> Icons.Default.Archive
+                                    else -> Icons.Default.MusicNote
+                                }
                                 item(
                                     onClick = { onRecentLevel(path) },
                                     leadingContent = {
                                         CardGroupIcon(
-                                            icon = Icons.Default.History,
+                                            icon = recentIcon,
                                             containerColor = MaterialTheme.colorScheme.secondaryContainer,
                                             contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    },
+                                    trailingContent = {
+                                        Icon(
+                                            imageVector = Icons.Default.PlayArrow,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     },
                                     supportingContent = if (cleanTitle != path) {
@@ -286,6 +293,35 @@ fun WelcomeScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun FormatSupportPill(
+    icon: ImageVector,
+    label: String
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium
+            )
         }
     }
 }

@@ -2,6 +2,7 @@ package com.adoktl.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -112,7 +113,7 @@ fun ADOKTLApp(
 
     val gameControls = remember { GameControls() }
     gameControls.appSettings = appSettings
-    gameControls.overlayDialogOpen = showSettings || pendingZipSelection != null || openErrorMessage != null
+    gameControls.overlayDialogOpen = showSettings || pendingZipSelection != null || openErrorMessage != null || (currentScreen !is Screen.Game)
     gameControls.isFullscreen = isFullscreen
     gameControls.onToggleFullscreen = onToggleFullscreen
     gameControls.onOpenSettings = { setShowSettings(true) }
@@ -228,32 +229,44 @@ fun ADOKTLApp(
                                             is Screen.Game -> 2
                                         }
                                     }
-                                    val forward = depth(targetState) >= depth(initialState)
-                                    if (forward) {
-                                        slideInHorizontally(
-                                            animationSpec = AdoktlMotion.defaultSpatialSpec(),
-                                            initialOffsetX = { it }
-                                        ) togetherWith (
-                                            slideOutHorizontally(
+                                    when {
+                                        initialState is Screen.Game -> {
+                                            // Heavyweight AWT/GL surfaces are not clipped by Compose layers; exit immediately to avoid edge residue.
+                                            (fadeIn(AdoktlMotion.fastEffectsSpec()) + scaleIn(
+                                                animationSpec = AdoktlMotion.fastSpatialSpec(),
+                                                initialScale = 0.96f
+                                            )) togetherWith ExitTransition.None
+                                        }
+                                        targetState is Screen.Game -> {
+                                            fadeIn(AdoktlMotion.fastEffectsSpec()) togetherWith fadeOut(AdoktlMotion.fastEffectsSpec())
+                                        }
+                                        depth(targetState) >= depth(initialState) -> {
+                                            slideInHorizontally(
                                                 animationSpec = AdoktlMotion.defaultSpatialSpec(),
-                                                targetOffsetX = { -it / 3 }
-                                            ) + scaleOut(
-                                                animationSpec = AdoktlMotion.defaultSpatialSpec(),
-                                                targetScale = 0.86f
-                                            ) + fadeOut(AdoktlMotion.defaultEffectsSpec())
-                                        )
-                                    } else {
-                                        (slideInHorizontally(
-                                            animationSpec = AdoktlMotion.defaultSpatialSpec(),
-                                            initialOffsetX = { -it / 3 }
-                                        ) + scaleIn(
-                                            animationSpec = AdoktlMotion.defaultSpatialSpec(),
-                                            initialScale = 0.86f
-                                        ) + fadeIn(AdoktlMotion.defaultEffectsSpec())) togetherWith
-                                            slideOutHorizontally(
-                                                animationSpec = AdoktlMotion.defaultSpatialSpec(),
-                                                targetOffsetX = { it }
+                                                initialOffsetX = { it }
+                                            ) togetherWith (
+                                                slideOutHorizontally(
+                                                    animationSpec = AdoktlMotion.defaultSpatialSpec(),
+                                                    targetOffsetX = { -it / 3 }
+                                                ) + scaleOut(
+                                                    animationSpec = AdoktlMotion.defaultSpatialSpec(),
+                                                    targetScale = 0.86f
+                                                ) + fadeOut(AdoktlMotion.defaultEffectsSpec())
                                             )
+                                        }
+                                        else -> {
+                                            (slideInHorizontally(
+                                                animationSpec = AdoktlMotion.defaultSpatialSpec(),
+                                                initialOffsetX = { -it / 3 }
+                                            ) + scaleIn(
+                                                animationSpec = AdoktlMotion.defaultSpatialSpec(),
+                                                initialScale = 0.86f
+                                            ) + fadeIn(AdoktlMotion.defaultEffectsSpec())) togetherWith
+                                                slideOutHorizontally(
+                                                    animationSpec = AdoktlMotion.defaultSpatialSpec(),
+                                                    targetOffsetX = { it }
+                                                )
+                                        }
                                     }
                                 },
                                 label = "MainScreenTransition"

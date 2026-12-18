@@ -142,6 +142,16 @@ fun main() = application {
         LaunchedEffect(isFullscreen) {
             fullscreenController.updateOverlayVisibility(hostFrame as? Frame, isFullscreen)
         }
+        LaunchedEffect(activeSession) {
+            if (activeSession == null) {
+                SwingUtilities.invokeLater {
+                    (hostFrame as? java.awt.Window)?.let { win ->
+                        (win as? javax.swing.RootPaneContainer)?.contentPane?.repaint()
+                        win.repaint()
+                    }
+                }
+            }
+        }
         ADOKTLApp(
             initialLevelJson = null,
             initialTitle = autoLevel?.name ?: "",

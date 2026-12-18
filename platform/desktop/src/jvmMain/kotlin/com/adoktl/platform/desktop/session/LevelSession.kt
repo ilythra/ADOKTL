@@ -34,6 +34,7 @@ import java.awt.event.MouseEvent
 import java.awt.event.MouseMotionAdapter
 import java.awt.event.MouseWheelEvent
 import java.io.File
+import javax.swing.SwingUtilities
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -1100,8 +1101,14 @@ class LevelSession(
 
     fun setViewportVisible(visible: Boolean) {
         viewportVisible = visible
-        canvas?.isVisible = visible
+        val c = canvas
+        c?.isVisible = visible
         if (!visible) {
+            SwingUtilities.invokeLater {
+                val target = canvas ?: return@invokeLater
+                target.parent?.repaint()
+                SwingUtilities.getWindowAncestor(target)?.repaint()
+            }
             synchronized(playerLock) {
                 val p = player ?: return
                 if (p.state == PlayState.PLAYING) {
@@ -1142,6 +1149,9 @@ class LevelSession(
         loopThread = null
         val c = canvas
         if (c != null) {
+            c.isVisible = false
+            val parent = c.parent
+            val window = SwingUtilities.getWindowAncestor(c)
             if (!gpuResourcesDisposed && glContextInitialized && c.isDisplayable) {
                 try {
                     c.runInContext {
@@ -1150,7 +1160,13 @@ class LevelSession(
                 } catch (_: Throwable) {
                 }
             }
+            runCatching { parent?.remove(c) }
             try { c.disposeCanvas() } catch (_: Throwable) {}
+            SwingUtilities.invokeLater {
+                parent?.revalidate()
+                parent?.repaint()
+                window?.repaint()
+            }
         }
         audio.dispose()
         device?.dispose()

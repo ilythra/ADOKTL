@@ -24,26 +24,44 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Animation
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AllInclusive
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoMode
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BrightnessAuto
-import androidx.compose.material.icons.filled.ColorLens
-import androidx.compose.material.icons.filled.Contrast
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.ColorLens
+import androidx.compose.material.icons.filled.Compress
+import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.DeveloperBoard
+import androidx.compose.material.icons.filled.Downloading
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.ShutterSpeed
 import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Straighten
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Timeline
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeTopAppBar
@@ -94,7 +112,7 @@ import com.adoktl.version.ReleaseChannel
 import com.adoktl.version.UpdateCheckResult
 import com.adoktl.version.UpdateChecker
 
-private enum class SettingsPage {
+enum class SettingsPage {
     HOME,
     APPEARANCE,
     RENDERING,
@@ -104,20 +122,31 @@ private enum class SettingsPage {
     ABOUT
 }
 
+@Composable
+private fun NavigationChevron() {
+    Icon(
+        imageVector = Icons.Default.ChevronRight,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(20.dp)
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
     onUpdateSettings: (AppSettings) -> Unit,
     onRequestImportResource: (ResourceTransferController) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    initialPage: SettingsPage = SettingsPage.HOME
 ) {
     val strings = LocalStrings.current
     val uriHandler = LocalUriHandler.current
     val resourceState by ResourcePackManager.state.collectAsState()
     val transferController = remember { ResourceTransferController() }
     var updateState by remember { mutableStateOf<UpdateCheckResult>(UpdateCheckResult.Idle) }
-    var subPage by remember { mutableStateOf(SettingsPage.HOME) }
+    var subPage by remember(initialPage) { mutableStateOf(initialPage) }
     var aboutEmblemStep by remember { mutableIntStateOf(0) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
@@ -318,7 +347,8 @@ fun SettingsScreen(
                                             },
                                             onSelect = { onUpdateSettings(settings.copy(colorMode = it)) },
                                             labelProvider = ::colorModeLabel,
-                                            iconProvider = ::colorModeIcon
+                                            iconProvider = ::colorModeIcon,
+                                            alwaysShowIcon = true
                                         )
                                     }
 
@@ -327,6 +357,7 @@ fun SettingsScreen(
                                         leadingContent = {
                                             CardGroupIcon(Icons.Default.Palette, containerColor = primaryBg, contentColor = primaryFg)
                                         },
+                                        trailingContent = { NavigationChevron() },
                                         supportingContent = { Text("$languageSummary · $colorModeSummary") }
                                     ) {
                                         Text(strings.sectionGeneral)
@@ -341,8 +372,9 @@ fun SettingsScreen(
                                     item(
                                         onClick = { subPage = SettingsPage.RENDERING },
                                         leadingContent = {
-                                            CardGroupIcon(Icons.Default.Tune, containerColor = secondaryBg, contentColor = secondaryFg)
+                                            CardGroupIcon(Icons.Default.Memory, containerColor = secondaryBg, contentColor = secondaryFg)
                                         },
+                                        trailingContent = { NavigationChevron() },
                                         supportingContent = { Text("$rendererSummary · $pipelineSummary · $framerateSummary") }
                                     ) {
                                         Text(strings.sectionRendering)
@@ -351,8 +383,9 @@ fun SettingsScreen(
                                     item(
                                         onClick = { subPage = SettingsPage.VISUAL },
                                         leadingContent = {
-                                            CardGroupIcon(Icons.Default.Animation, containerColor = secondaryBg, contentColor = secondaryFg)
+                                            CardGroupIcon(Icons.Default.AutoAwesome, containerColor = secondaryBg, contentColor = secondaryFg)
                                         },
+                                        trailingContent = { NavigationChevron() },
                                         supportingContent = {
                                             val trailSummary = if (settings.showTrail) {
                                                 if (settings.trailSampleMode == "fixed") strings.trailSamplingFixed else strings.trailSamplingBpm
@@ -374,6 +407,7 @@ fun SettingsScreen(
                                         leadingContent = {
                                             CardGroupIcon(Icons.Default.GraphicEq, containerColor = secondaryBg, contentColor = secondaryFg)
                                         },
+                                        trailingContent = { NavigationChevron() },
                                         supportingContent = {
                                             val loaderLabel = if (settings.loadMethod == "sync") strings.loaderSync else strings.loaderAsync
                                             Text("${strings.chartLoader}: $loaderLabel")
@@ -394,9 +428,17 @@ fun SettingsScreen(
                                             CardGroupIcon(Icons.Default.Inventory2, containerColor = tertiaryBg, contentColor = tertiaryFg)
                                         },
                                         supportingContent = { Text(sourceSummary) },
-                                        trailingContent = if (resourceState.versionTag.isNotBlank()) {
-                                            { CardGroupBadge(text = resourceState.versionTag) }
-                                        } else null
+                                        trailingContent = {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                if (resourceState.versionTag.isNotBlank()) {
+                                                    CardGroupBadge(text = resourceState.versionTag)
+                                                }
+                                                NavigationChevron()
+                                            }
+                                        }
                                     ) {
                                         Text(strings.sectionResources)
                                     }
@@ -406,6 +448,7 @@ fun SettingsScreen(
                                         leadingContent = {
                                             CardGroupIcon(Icons.Default.Info, containerColor = tertiaryBg, contentColor = tertiaryFg)
                                         },
+                                        trailingContent = { NavigationChevron() },
                                         supportingContent = {
                                             Text("${BuildVersion.DISPLAY_VERSION} · $channelSummary · $variantSummary")
                                         }
@@ -422,21 +465,27 @@ fun SettingsScreen(
                                 val badgeFg = MaterialTheme.colorScheme.onPrimaryContainer
                                 CardGroup {
                                     formItem(
-                                        leadingContent = { CardGroupIcon(Icons.Default.Language, containerColor = badgeBg, contentColor = badgeFg) },
-                                        headlineContent = { Text(strings.languageLabel) }
+                                        leadingContent = { CardGroupIcon(Icons.Default.Translate, containerColor = badgeBg, contentColor = badgeFg) },
+                                        headlineContent = { Text(strings.languageLabel) },
+                                        trailingContent = { CardGroupBadge(text = languageSummary) }
                                     ) {
+                                        val langIcon: (String) -> androidx.compose.ui.graphics.vector.ImageVector = { code ->
+                                            if (code == "auto") Icons.Default.Public else Icons.Default.Language
+                                        }
                                         if (languageOptions.size <= 3) {
                                             ConnectedSegmentedButtons(
                                                 options = languageOptions,
                                                 selected = selectedLanguageOption,
                                                 onSelect = { onUpdateSettings(settings.copy(language = it)) },
-                                                showCheckWhenNoIcon = true
+                                                iconProvider = langIcon,
+                                                alwaysShowIcon = true
                                             )
                                         } else {
                                             MaterialChoiceChips(
                                                 options = languageOptions,
                                                 selected = selectedLanguageOption,
-                                                onSelect = { onUpdateSettings(settings.copy(language = it)) }
+                                                onSelect = { onUpdateSettings(settings.copy(language = it)) },
+                                                iconProvider = langIcon
                                             )
                                         }
                                     }
@@ -457,7 +506,8 @@ fun SettingsScreen(
                                             },
                                             onSelect = { onUpdateSettings(settings.copy(colorMode = it)) },
                                             labelProvider = ::colorModeLabel,
-                                            iconProvider = ::colorModeIcon
+                                            iconProvider = ::colorModeIcon,
+                                            alwaysShowIcon = true
                                         )
                                     }
                                 }
@@ -496,7 +546,8 @@ fun SettingsScreen(
                                                 },
                                                 onSelectPreset = { preset ->
                                                     onUpdateSettings(settings.copy(themePreset = preset.id))
-                                                }
+                                                },
+                                                columns = 5
                                             )
                                         }
                                     }
@@ -517,30 +568,37 @@ fun SettingsScreen(
                                 val badgeFg = MaterialTheme.colorScheme.onSecondaryContainer
                                 CardGroup {
                                     formItem(
-                                        leadingContent = { CardGroupIcon(Icons.Default.Tune, containerColor = badgeBg, contentColor = badgeFg) },
+                                        leadingContent = { CardGroupIcon(Icons.Default.Memory, containerColor = badgeBg, contentColor = badgeFg) },
                                         headlineContent = { Text(strings.rendererBackend) }
                                     ) {
                                         ConnectedSegmentedButtons(
                                             options = listOf("auto" to strings.rendererAuto, "opengl" to strings.rendererOpenGl),
                                             selected = settings.renderer,
                                             onSelect = { onUpdateSettings(settings.copy(renderer = it)) },
-                                            showCheckWhenNoIcon = true
+                                            iconProvider = { mode ->
+                                                if (mode == "opengl") Icons.Default.DeveloperBoard else Icons.Default.AutoAwesome
+                                            },
+                                            alwaysShowIcon = true
                                         )
                                     }
                                     formItem(
-                                        leadingContent = { CardGroupIcon(Icons.Default.Tune, containerColor = badgeBg, contentColor = badgeFg) },
+                                        leadingContent = { CardGroupIcon(Icons.Default.Layers, containerColor = badgeBg, contentColor = badgeFg) },
                                         headlineContent = { Text(strings.renderPipeline) }
                                     ) {
                                         ConnectedSegmentedButtons(
                                             options = listOf("sync" to strings.pipelineSync, "async" to strings.pipelineAsync),
                                             selected = settings.renderMethod,
                                             onSelect = { onUpdateSettings(settings.copy(renderMethod = it)) },
-                                            showCheckWhenNoIcon = true
+                                            iconProvider = { mode ->
+                                                if (mode == "sync") Icons.Default.Sync else Icons.Default.Bolt
+                                            },
+                                            alwaysShowIcon = true
                                         )
                                     }
                                     formItem(
                                         leadingContent = { CardGroupIcon(Icons.Default.Speed, containerColor = badgeBg, contentColor = badgeFg) },
-                                        headlineContent = { Text(strings.targetFramerate) }
+                                        headlineContent = { Text(strings.targetFramerate) },
+                                        trailingContent = { CardGroupBadge(text = framerateSummary) }
                                     ) {
                                         MaterialChoiceChips(
                                             options = listOf(
@@ -554,7 +612,14 @@ fun SettingsScreen(
                                                 "unlimited" to strings.framerateUnlimited
                                             ),
                                             selected = settings.targetFramerate,
-                                            onSelect = { onUpdateSettings(settings.copy(targetFramerate = it)) }
+                                            onSelect = { onUpdateSettings(settings.copy(targetFramerate = it)) },
+                                            iconProvider = { fps ->
+                                                when (fps) {
+                                                    "auto" -> Icons.Default.AutoMode
+                                                    "unlimited" -> Icons.Default.AllInclusive
+                                                    else -> Icons.Default.ShutterSpeed
+                                                }
+                                            }
                                         )
                                     }
                                 }
@@ -569,13 +634,13 @@ fun SettingsScreen(
                                     switchItem(
                                         checked = settings.showTrail,
                                         onCheckedChange = { onUpdateSettings(settings.copy(showTrail = it)) },
-                                        leadingContent = { CardGroupIcon(Icons.Default.Animation, containerColor = badgeBg, contentColor = badgeFg) },
+                                        leadingContent = { CardGroupIcon(Icons.Default.AutoAwesome, containerColor = badgeBg, contentColor = badgeFg) },
                                         headlineContent = { Text(strings.planetTrailTitle) },
                                         supportingContent = strings.planetTrailSubtitle.takeIf { it.isNotBlank() }?.let { { Text(it) } }
                                     )
                                     if (settings.showTrail) {
                                         formItem(
-                                            leadingContent = { CardGroupIcon(Icons.Default.Animation, containerColor = badgeBg, contentColor = badgeFg) },
+                                            leadingContent = { CardGroupIcon(Icons.Default.Timeline, containerColor = badgeBg, contentColor = badgeFg) },
                                             headlineContent = { Text(strings.trailSampling) }
                                         ) {
                                             ConnectedSegmentedButtons(
@@ -585,14 +650,17 @@ fun SettingsScreen(
                                                 ),
                                                 selected = settings.trailSampleMode,
                                                 onSelect = { onUpdateSettings(settings.copy(trailSampleMode = it)) },
-                                                showCheckWhenNoIcon = true
+                                                iconProvider = { mode ->
+                                                    if (mode == "bpm") Icons.Default.MusicNote else Icons.Default.Straighten
+                                                },
+                                                alwaysShowIcon = true
                                             )
                                         }
                                     }
                                     switchItem(
                                         checked = settings.showStats,
                                         onCheckedChange = { onUpdateSettings(settings.copy(showStats = it)) },
-                                        leadingContent = { CardGroupIcon(Icons.Default.Speed, containerColor = badgeBg, contentColor = badgeFg) },
+                                        leadingContent = { CardGroupIcon(Icons.Default.MonitorHeart, containerColor = badgeBg, contentColor = badgeFg) },
                                         headlineContent = { Text(strings.fpsHudTitle) },
                                         supportingContent = strings.fpsHudSubtitle.takeIf { it.isNotBlank() }?.let { { Text(it) } }
                                     )
@@ -608,26 +676,29 @@ fun SettingsScreen(
                                     switchItem(
                                         checked = settings.hitsoundEnabled,
                                         onCheckedChange = { onUpdateSettings(settings.copy(hitsoundEnabled = it)) },
-                                        leadingContent = { CardGroupIcon(Icons.Default.GraphicEq, containerColor = badgeBg, contentColor = badgeFg) },
+                                        leadingContent = { CardGroupIcon(Icons.AutoMirrored.Filled.VolumeUp, containerColor = badgeBg, contentColor = badgeFg) },
                                         headlineContent = { Text(strings.hitsoundsTitle) },
                                         supportingContent = strings.hitsoundsSubtitle.takeIf { it.isNotBlank() }?.let { { Text(it) } }
                                     )
                                     switchItem(
                                         checked = settings.useOGGCompression,
                                         onCheckedChange = { onUpdateSettings(settings.copy(useOGGCompression = it)) },
-                                        leadingContent = { CardGroupIcon(Icons.Default.Storage, containerColor = badgeBg, contentColor = badgeFg) },
+                                        leadingContent = { CardGroupIcon(Icons.Default.Compress, containerColor = badgeBg, contentColor = badgeFg) },
                                         headlineContent = { Text(strings.oggCompressionTitle) },
                                         supportingContent = strings.oggCompressionSubtitle.takeIf { it.isNotBlank() }?.let { { Text(it) } }
                                     )
                                     formItem(
-                                        leadingContent = { CardGroupIcon(Icons.Default.Storage, containerColor = badgeBg, contentColor = badgeFg) },
+                                        leadingContent = { CardGroupIcon(Icons.Default.Downloading, containerColor = badgeBg, contentColor = badgeFg) },
                                         headlineContent = { Text(strings.chartLoader) }
                                     ) {
                                         ConnectedSegmentedButtons(
                                             options = listOf("sync" to strings.loaderSync, "async" to strings.loaderAsync),
                                             selected = if (settings.loadMethod == "sync") "sync" else "async",
                                             onSelect = { onUpdateSettings(settings.copy(loadMethod = it)) },
-                                            showCheckWhenNoIcon = true
+                                            iconProvider = { mode ->
+                                                if (mode == "sync") Icons.Default.Sync else Icons.Default.Bolt
+                                            },
+                                            alwaysShowIcon = true
                                         )
                                     }
                                 }
@@ -650,12 +721,14 @@ fun SettingsScreen(
                                     item(
                                         onClick = { onRequestImportResource(transferController) },
                                         leadingContent = { CardGroupIcon(Icons.Default.FolderOpen, containerColor = badgeBg, contentColor = badgeFg) },
+                                        trailingContent = { NavigationChevron() },
                                         headlineContent = { Text(strings.resourceImport) },
                                         supportingContent = { Text(strings.resourceFilePickerTitle) }
                                     )
                                     item(
                                         onClick = { transferController.openDownloadPrompt() },
                                         leadingContent = { CardGroupIcon(Icons.Default.CloudDownload, containerColor = badgeBg, contentColor = badgeFg) },
+                                        trailingContent = { NavigationChevron() },
                                         headlineContent = { Text(strings.resourceDownload) },
                                         supportingContent = { Text(strings.resourceDownloadTitle) }
                                     )
@@ -739,7 +812,7 @@ fun SettingsScreen(
                                 val badgeFg = MaterialTheme.colorScheme.onTertiaryContainer
                                 CardGroup {
                                     item(
-                                        leadingContent = { CardGroupIcon(Icons.Default.Info, containerColor = badgeBg, contentColor = badgeFg) },
+                                        leadingContent = { CardGroupIcon(Icons.Default.NewReleases, containerColor = badgeBg, contentColor = badgeFg) },
                                         headlineContent = { Text(strings.versionTitle) },
                                         supportingContent = {
                                             Text("${BuildVersion.DISPLAY_VERSION} · $channelSummary · $variantSummary")
@@ -749,27 +822,25 @@ fun SettingsScreen(
                                         }
                                     )
                                     item(
-                                        leadingContent = { CardGroupIcon(Icons.Default.Description, containerColor = badgeBg, contentColor = badgeFg) },
+                                        leadingContent = { CardGroupIcon(Icons.Default.Gavel, containerColor = badgeBg, contentColor = badgeFg) },
                                         headlineContent = { Text("BSD 3-Clause") },
                                         supportingContent = { Text(strings.appName) }
                                     )
 
-                                    val updateDesc = when (val st = updateState) {
-                                        is UpdateCheckResult.Idle -> {
-                                            if (BuildVersion.CHANNEL == ReleaseChannel.STABLE) {
-                                                strings.checkUpdatesIdleStable
-                                            } else {
-                                                strings.checkUpdatesIdleBeta
-                                            }
+                                    val (updateIcon, updateDesc) = when (val st = updateState) {
+                                        is UpdateCheckResult.Idle -> Icons.Default.SystemUpdate to if (BuildVersion.CHANNEL == ReleaseChannel.STABLE) {
+                                            strings.checkUpdatesIdleStable
+                                        } else {
+                                            strings.checkUpdatesIdleBeta
                                         }
-                                        is UpdateCheckResult.Checking -> strings.checkUpdatesChecking
-                                        is UpdateCheckResult.UpToDate -> strings.checkUpdatesUptodate
-                                        is UpdateCheckResult.UpdateAvailable -> strings.checkUpdatesAvailable(st.latest.displayVersion)
-                                        is UpdateCheckResult.Error -> strings.checkUpdatesFailed(st.message)
+                                        is UpdateCheckResult.Checking -> Icons.Default.Sync to strings.checkUpdatesChecking
+                                        is UpdateCheckResult.UpToDate -> Icons.Default.CheckCircle to strings.checkUpdatesUptodate
+                                        is UpdateCheckResult.UpdateAvailable -> Icons.Default.SystemUpdate to strings.checkUpdatesAvailable(st.latest.displayVersion)
+                                        is UpdateCheckResult.Error -> Icons.Default.ErrorOutline to strings.checkUpdatesFailed(st.message)
                                     }
                                     item(
                                         onClick = ::triggerUpdateCheck,
-                                        leadingContent = { CardGroupIcon(Icons.Default.Refresh, containerColor = badgeBg, contentColor = badgeFg) },
+                                        leadingContent = { CardGroupIcon(updateIcon, containerColor = badgeBg, contentColor = badgeFg) },
                                         headlineContent = { Text(strings.checkUpdatesTitle) },
                                         supportingContent = updateDesc.takeIf { it.isNotBlank() }?.let { { Text(it) } },
                                         trailingContent = {

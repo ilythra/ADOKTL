@@ -23,6 +23,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -53,6 +54,7 @@ import com.adoktl.ui.landscapeScreenAspect
 import java.awt.BorderLayout
 import java.awt.Toolkit
 import javax.swing.JPanel
+import javax.swing.SwingUtilities
 
 @Composable
 fun GameViewport(
@@ -69,6 +71,34 @@ fun GameViewport(
     val loadState by session.loadState.collectAsState()
     val hudState by session.hudState.collectAsState()
     val viewportFocusRequester = remember { FocusRequester() }
+    val panelHolder = remember { arrayOfNulls<JPanel>(1) }
+
+    DisposableEffect(session) {
+        onDispose {
+            val panel = panelHolder[0]
+            panelHolder[0] = null
+            if (panel != null) {
+                val hideAndDetach = Runnable {
+                    val parent = panel.parent
+                    val window = SwingUtilities.getWindowAncestor(panel)
+                    for (i in 0 until panel.componentCount) {
+                        panel.getComponent(i).isVisible = false
+                    }
+                    panel.isVisible = false
+                    panel.removeAll()
+                    runCatching { parent?.remove(panel) }
+                    parent?.revalidate()
+                    parent?.repaint()
+                    window?.repaint()
+                }
+                if (SwingUtilities.isEventDispatchThread()) {
+                    hideAndDetach.run()
+                } else {
+                    SwingUtilities.invokeLater(hideAndDetach)
+                }
+            }
+        }
+    }
 
     LaunchedEffect(session) {
         session.appSettings = appSettings
@@ -154,6 +184,7 @@ fun GameViewport(
         ) {
             val showCanvasFull = session.ready && !loadState.visible && !overlayBlocking
             val canvasModifier = when {
+                overlayBlocking -> Modifier.size(0.dp)
                 !showCanvasFull -> Modifier.size(1.dp).align(Alignment.BottomEnd)
                 isFullscreen -> Modifier.fillMaxSize()
                 else -> {
@@ -164,6 +195,7 @@ fun GameViewport(
             SwingPanel(
                 factory = {
                     JPanel(BorderLayout()).apply {
+                        panelHolder[0] = this
                         background = java.awt.Color.BLACK
                         val canvas = session.createCanvas()
                         add(canvas, BorderLayout.CENTER)
@@ -175,7 +207,9 @@ fun GameViewport(
                     }
                 },
                 update = { panel ->
+                    panelHolder[0] = panel
                     val vis = !overlayBlocking
+                    val changedToHidden = !vis && panel.isVisible
                     if (panel.isVisible != vis) panel.isVisible = vis
                     if (panel.componentCount > 0) {
                         val c = panel.getComponent(0)
@@ -184,6 +218,12 @@ fun GameViewport(
                         if (c.width != panel.width || c.height != panel.height) {
                             panel.revalidate()
                             panel.doLayout()
+                        }
+                    }
+                    if (changedToHidden) {
+                        SwingUtilities.invokeLater {
+                            panel.parent?.repaint()
+                            SwingUtilities.getWindowAncestor(panel)?.repaint()
                         }
                     }
                     if (session.ready) session.startRenderLoop()

@@ -19,6 +19,7 @@ import com.adoktl.ui.i18n.EnStrings
 import com.adoktl.ui.i18n.LocalStrings
 import com.adoktl.ui.i18n.ZhCnStrings
 import com.adoktl.ui.screens.ResourceSetupScreen
+import com.adoktl.ui.screens.SettingsPage
 import com.adoktl.ui.screens.SettingsScreen
 import com.adoktl.ui.theme.ADOKTLTheme
 import com.adoktl.ui.theme.ThemePreset
@@ -81,8 +82,8 @@ class MaterialYouScreensRenderTest {
             )
             val strings = if (mode == "light") EnStrings else ZhCnStrings
 
-            fun renderCheck(block: @androidx.compose.runtime.Composable () -> Unit) {
-                val scene = ImageComposeScene(width = 440, height = 860) {
+            fun renderCheck(width: Int = 440, height: Int = 860, block: @androidx.compose.runtime.Composable () -> Unit) {
+                val scene = ImageComposeScene(width = width, height = height) {
                     CompositionLocalProvider(LocalStrings provides strings) {
                         ADOKTLTheme(
                             colorMode = mode,
@@ -101,20 +102,38 @@ class MaterialYouScreensRenderTest {
                 }
             }
 
+            val sampleRecents = listOf(
+                "I:/Charts/Song/level.adofai",
+                "I:/Charts/Pack.zip!/main/level.adofai",
+                "I:/Charts/Chart.ilytx"
+            )
+            for ((w, h) in listOf(440 to 860, 1280 to 800)) {
+                renderCheck(w, h) {
+                    WelcomeScreen(
+                        onOpenLevel = {},
+                        onOpenSettings = {},
+                        onRecentLevel = {},
+                        recentFiles = sampleRecents
+                    )
+                }
+                for (page in SettingsPage.entries) {
+                    renderCheck(w, h) {
+                        SettingsScreen(
+                            settings = settings,
+                            onUpdateSettings = {},
+                            onRequestImportResource = {},
+                            onBack = {},
+                            initialPage = page
+                        )
+                    }
+                }
+            }
             renderCheck {
                 WelcomeScreen(
                     onOpenLevel = {},
                     onOpenSettings = {},
                     onRecentLevel = {},
                     recentFiles = emptyList()
-                )
-            }
-            renderCheck {
-                SettingsScreen(
-                    settings = settings,
-                    onUpdateSettings = {},
-                    onRequestImportResource = {},
-                    onBack = {}
                 )
             }
             renderCheck {

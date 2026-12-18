@@ -328,12 +328,12 @@ private fun CardGroupFormSurface(
         color = entry.containerColor ?: AdoktlColors.cardItemColor
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (entry.headlineContent != null || entry.leadingContent != null || entry.trailingContent != null) {
                 Row(
-                    verticalAlignment = if (entry.supportingContent != null) Alignment.Top else Alignment.CenterVertically,
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     entry.leadingContent?.invoke()
@@ -342,7 +342,10 @@ private fun CardGroupFormSurface(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         entry.headlineContent?.let { headline ->
-                            ProvideTextStyle(MaterialTheme.typography.bodyLarge, headline)
+                            ProvideTextStyle(
+                                MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                                headline
+                            )
                         }
                         entry.supportingContent?.let { sup ->
                             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
@@ -371,6 +374,7 @@ fun <T> ConnectedChoiceButtons(
     modifier: Modifier = Modifier,
     iconProvider: ((T) -> ImageVector?)? = null,
     showCheckWhenNoIcon: Boolean = false,
+    alwaysShowIcon: Boolean = false,
     containerColor: Color = AdoktlColors.unselectedControlContainerColor,
     minHeight: Dp = 46.dp
 ) {
@@ -390,7 +394,12 @@ fun <T> ConnectedChoiceButtons(
             val pressed by interaction.collectIsPressedAsState()
 
             val weight by animateFloatAsState(
-                targetValue = if (isSelected && options.size <= 4) 1.30f else 1f,
+                targetValue = when {
+                    !isSelected -> 1f
+                    options.size == 2 -> 1.18f
+                    options.size <= 4 -> 1.22f
+                    else -> 1f
+                },
                 animationSpec = AdoktlMotion.fastSpatialSpec()
             )
             val startCorner by animateDpAsState(
@@ -443,26 +452,36 @@ fun <T> ConnectedChoiceButtons(
                     .semantics { role = Role.RadioButton }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (icon != null) {
-                        AnimatedVisibility(
-                            visible = isSelected,
-                            enter = expandHorizontally(AdoktlMotion.fastSpatialSpec()) +
-                                fadeIn(AdoktlMotion.fastEffectsSpec()),
-                            exit = shrinkHorizontally(AdoktlMotion.fastSpatialSpec()) +
-                                fadeOut(AdoktlMotion.fastEffectsSpec())
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = fgColor
-                                )
-                                Spacer(Modifier.width(6.dp))
+                        if (alwaysShowIcon) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = fgColor
+                            )
+                            Spacer(Modifier.width(5.dp))
+                        } else {
+                            AnimatedVisibility(
+                                visible = isSelected,
+                                enter = expandHorizontally(AdoktlMotion.fastSpatialSpec()) +
+                                    fadeIn(AdoktlMotion.fastEffectsSpec()),
+                                exit = shrinkHorizontally(AdoktlMotion.fastSpatialSpec()) +
+                                    fadeOut(AdoktlMotion.fastEffectsSpec())
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = fgColor
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                }
                             }
                         }
                     }
@@ -486,7 +505,8 @@ fun <T> ConnectedSegmentedButtons(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     iconProvider: ((T) -> ImageVector?)? = null,
-    showCheckWhenNoIcon: Boolean = false
+    showCheckWhenNoIcon: Boolean = false,
+    alwaysShowIcon: Boolean = false
 ) {
     val labelMap = remember(options) { options.toMap() }
     ConnectedChoiceButtons(
@@ -496,7 +516,8 @@ fun <T> ConnectedSegmentedButtons(
         labelProvider = { labelMap[it].orEmpty() },
         modifier = modifier,
         iconProvider = iconProvider,
-        showCheckWhenNoIcon = showCheckWhenNoIcon
+        showCheckWhenNoIcon = showCheckWhenNoIcon,
+        alwaysShowIcon = alwaysShowIcon
     )
 }
 
@@ -507,7 +528,7 @@ fun PresetThemeGrid(
     labelProvider: (ThemePreset) -> String,
     onSelectPreset: (ThemePreset) -> Unit,
     modifier: Modifier = Modifier,
-    columns: Int = 4
+    columns: Int = 5
 ) {
     val presets = ThemePreset.entries
     FlowRow(
@@ -571,13 +592,13 @@ fun PresetThemeSwatch(
                 indication = LocalIndication.current,
                 onClick = onClick
             )
-            .padding(horizontal = 6.dp, vertical = 8.dp)
+            .padding(horizontal = 4.dp, vertical = 8.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Canvas(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .size(48.dp)
+                    .size(42.dp)
             ) {
                 drawRect(color = scheme.primaryContainer, size = size)
                 drawRect(
@@ -623,28 +644,30 @@ fun <T> MaterialChoiceChips(
     options: List<Pair<T, String>>,
     selected: T,
     onSelect: (T) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    iconProvider: ((T) -> ImageVector?)? = null
 ) {
     FlowRow(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         options.forEach { (value, label) ->
             val isSelected = value == selected
+            val chipIcon = if (isSelected) Icons.Default.Check else iconProvider?.invoke(value)
             FilterChip(
                 selected = isSelected,
                 onClick = { onSelect(value) },
                 label = { Text(label) },
-                leadingIcon = if (isSelected) {
+                leadingIcon = chipIcon?.let { iconVector ->
                     {
                         Icon(
-                            imageVector = Icons.Default.Check,
+                            imageVector = iconVector,
                             contentDescription = null,
                             modifier = Modifier.size(FilterChipDefaults.IconSize)
                         )
                     }
-                } else null,
+                },
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                     selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
