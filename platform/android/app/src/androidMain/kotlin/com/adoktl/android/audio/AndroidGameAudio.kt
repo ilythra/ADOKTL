@@ -1,5 +1,6 @@
 package com.adoktl.android.audio
 
+import android.content.Context
 import android.content.res.AssetManager
 import android.media.AudioAttributes
 import android.media.AudioFormat
@@ -7,6 +8,7 @@ import android.media.AudioTrack
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.net.Uri
 import com.adoktl.audio.PcmMixer
 import com.adoktl.play.HitSoundEvent
 import com.adoktl.resources.ResourcePackManager
@@ -14,6 +16,7 @@ import com.adoktl.util.DebugLog
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteOrder
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToLong
 
@@ -69,9 +72,9 @@ class AndroidGameAudio {
         try {
             val speed = max(0.1, pitchPercent / 100.0)
             val pcm = if (file.extension.equals("wav", ignoreCase = true)) {
-                PcmMixer.decodeWavPcmOrNull(file.readBytes(), speed) ?: decodeViaMediaCodec(file, speed)
+                PcmMixer.decodeWavPcmOrNull(file.readBytes(), speed) ?: decodeViaMediaCodec(file = file, speed = speed)
             } else {
-                decodeViaMediaCodec(file, speed)
+                decodeViaMediaCodec(file = file, speed = speed)
             }
             musicBytes = pcm
             musicFrames = pcm.size / 4
@@ -80,6 +83,35 @@ class AndroidGameAudio {
             DebugLog.log("Android music loaded: ${file.name} ($musicFrames frames @44.1k)")
         } catch (e: Exception) {
             DebugLog.log("Failed to load Android music: ${e.message}")
+            hasMusic = false
+        }
+    }
+
+    fun loadMusicFromUri(
+        context: Context,
+        uri: Uri,
+        displayName: String,
+        pitchPercent: Double = 100.0,
+        volumePercent: Double = 100.0
+    ) {
+        disposeMusic()
+        try {
+            val speed = max(0.1, pitchPercent / 100.0)
+            val isWav = displayName.substringAfterLast('.', "").equals("wav", ignoreCase = true)
+            val pcm = if (isWav) {
+                val wavBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                (wavBytes?.let { PcmMixer.decodeWavPcmOrNull(it, speed) })
+                    ?: decodeViaMediaCodec(context = context, uri = uri, nameForError = displayName, speed = speed)
+            } else {
+                decodeViaMediaCodec(context = context, uri = uri, nameForError = displayName, speed = speed)
+            }
+            musicBytes = pcm
+            musicFrames = pcm.size / 4
+            musicVolume = (volumePercent / 100.0).coerceIn(0.0, 1.0)
+            hasMusic = musicFrames > 0
+            DebugLog.log("Android music loaded from URI: $displayName ($musicFrames frames @44.1k)")
+        } catch (e: Exception) {
+            DebugLog.log("Failed to load Android music URI: ${e.message}")
             hasMusic = false
         }
     }
@@ -183,9 +215,24 @@ class AndroidGameAudio {
     fun extractWaveformPeaks(buckets: Int = 640): FloatArray =
         PcmMixer.extractWaveformPeaks(musicBytes, buckets)
 
-    fun loadBundledHitsounds(assets: AssetManager) {
-        for (name in PcmMixer.BUNDLED_HITSOUNDS) {
-            if (soundPcmCache.containsKey(name)) continue
+    fun loadBundledHitsounds(assets: AssetManager, neededTypes: Set<String>? = null) {
+        val targetNames = if (neededTypes != null) {
+            val emptyMap = emptyMap<String, ByteArray>()
+            val resolved = HashSet<String>()
+            for (t in neededTypes) {
+                resolved.add(PcmMixer.resolveSoundKey(t, emptyMap))
+                resolved.add("snd$t")
+                resolved.add(t)
+            }
+            PcmMixer.BUNDLED_HITSOUNDS.filter { it in resolved }.ifEmpty { listOf("sndKick") }
+        } else {
+            PcmMixer.BUNDLED_HITSOUNDS
+        }
+
+        val toLoad = targetNames.filter { !soundPcmCache.containsKey(it) }
+        if (toLoad.isEmpty()) return
+
+        for (name in toLoad) {
             try {
                 val bytes = ResourcePackManager.openAssetBytes("sounds/$name.wav")
                     ?: assets.open("sounds/$name.wav").use { it.readBytes() }
@@ -371,9 +418,22 @@ class AndroidGameAudio {
         }
     }
 
-    private fun decodeViaMediaCodec(file: File, speed: Double): ByteArray {
+    private fun decodeViaMediaCodec(
+        file: File? = null,
+        context: Context? = null,
+        uri: Uri? = null,
+        nameForError: String = file?.name ?: uri?.toString() ?: "audio",
+        speed: Double
+    ): ByteArray {
         val extractor = MediaExtractor()
-        extractor.setDataSource(file.absolutePath)
+        if (file != null) {
+            extractor.setDataSource(file.absolutePath)
+        } else if (context != null && uri != null) {
+            extractor.setDataSource(context, uri, null)
+        } else {
+            extractor.release()
+            throw IllegalArgumentException("Missing audio source")
+        }
         var trackIndex = -1
         var format: MediaFormat? = null
         for (i in 0 until extractor.trackCount) {
@@ -387,7 +447,7 @@ class AndroidGameAudio {
         }
         val audioFmt = format ?: run {
             extractor.release()
-            throw IllegalStateException("No audio track found in ${file.name}")
+            throw IllegalStateException("No audio track found in $nameForError")
         }
         extractor.selectTrack(trackIndex)
 
@@ -400,6 +460,7 @@ class AndroidGameAudio {
             AudioFormat.ENCODING_PCM_16BIT
         }
         val pcmOut = ByteArrayOutputStream(256 * 1024)
+        var scratch = ByteArray(16 * 1024)
 
         val codec = MediaCodec.createDecoderByType(mime)
         try {
@@ -444,9 +505,11 @@ class AndroidGameAudio {
                         if (outBuf != null && info.size > 0) {
                             outBuf.position(info.offset)
                             outBuf.limit(info.offset + info.size)
-                            val chunk = ByteArray(info.size)
-                            outBuf.get(chunk)
-                            pcmOut.write(chunk)
+                            if (scratch.size < info.size) {
+                                scratch = ByteArray(info.size)
+                            }
+                            outBuf.get(scratch, 0, info.size)
+                            pcmOut.write(scratch, 0, info.size)
                         }
                         codec.releaseOutputBuffer(outIdx, false)
                         if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
@@ -462,6 +525,13 @@ class AndroidGameAudio {
         }
 
         val rawBytes = pcmOut.toByteArray()
+        if (sampleRate == PcmMixer.SAMPLE_RATE_INT &&
+            channels == 2 &&
+            pcmEncoding == AudioFormat.ENCODING_PCM_16BIT &&
+            abs(speed - 1.0) < 1e-4
+        ) {
+            return rawBytes
+        }
         val shorts = when (pcmEncoding) {
             AudioFormat.ENCODING_PCM_FLOAT -> {
                 val floatBuf = java.nio.ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()

@@ -23,46 +23,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.AllInclusive
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.AutoMode
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.BrightnessAuto
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.ColorLens
-import androidx.compose.material.icons.filled.Compress
-import androidx.compose.material.icons.filled.Contrast
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.DeveloperBoard
-import androidx.compose.material.icons.filled.Downloading
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Gavel
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Inventory2
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.Memory
-import androidx.compose.material.icons.filled.MonitorHeart
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.NewReleases
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.ShutterSpeed
-import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Straighten
-import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.filled.Timeline
-import androidx.compose.material.icons.filled.Translate
+import com.adoktl.ui.icons.Icons
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
@@ -72,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -103,6 +68,7 @@ import com.adoktl.ui.components.switchItem
 import com.adoktl.ui.i18n.LocalStrings
 import com.adoktl.ui.i18n.languageDisplayName
 import com.adoktl.ui.i18n.matchAvailableLanguage
+import com.adoktl.ui.platform.PlatformPermissions
 import com.adoktl.ui.theme.AdoktlColors
 import com.adoktl.ui.theme.AdoktlMotion
 import com.adoktl.ui.theme.ThemePreset
@@ -119,6 +85,7 @@ enum class SettingsPage {
     VISUAL,
     AUDIO,
     RESOURCES,
+    PERMISSIONS,
     ABOUT
 }
 
@@ -144,11 +111,18 @@ fun SettingsScreen(
     val strings = LocalStrings.current
     val uriHandler = LocalUriHandler.current
     val resourceState by ResourcePackManager.state.collectAsState()
+    val permissionStatus by PlatformPermissions.status.collectAsState()
     val transferController = remember { ResourceTransferController() }
     var updateState by remember { mutableStateOf<UpdateCheckResult>(UpdateCheckResult.Idle) }
     var subPage by remember(initialPage) { mutableStateOf(initialPage) }
     var aboutEmblemStep by remember { mutableIntStateOf(0) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+
+    LaunchedEffect(subPage) {
+        if (PlatformPermissions.isSupported) {
+            PlatformPermissions.refresh()
+        }
+    }
 
     fun triggerUpdateCheck() {
         if (updateState is UpdateCheckResult.Checking) return
@@ -168,6 +142,7 @@ fun SettingsScreen(
         SettingsPage.VISUAL -> strings.sectionVisualTrail
         SettingsPage.AUDIO -> strings.sectionAudioLoading
         SettingsPage.RESOURCES -> strings.sectionResources
+        SettingsPage.PERMISSIONS -> strings.sectionPermissions
         SettingsPage.ABOUT -> strings.sectionAbout
     }
 
@@ -441,6 +416,29 @@ fun SettingsScreen(
                                         }
                                     ) {
                                         Text(strings.sectionResources)
+                                    }
+
+                                    if (PlatformPermissions.isSupported) {
+                                        val grantedCount = (if (permissionStatus.allFilesGranted) 1 else 0) +
+                                            (if (permissionStatus.notificationGranted) 1 else 0)
+                                        item(
+                                            onClick = { subPage = SettingsPage.PERMISSIONS },
+                                            leadingContent = {
+                                                CardGroupIcon(Icons.Default.Security, containerColor = tertiaryBg, contentColor = tertiaryFg)
+                                            },
+                                            supportingContent = { Text(strings.permissionsSummary) },
+                                            trailingContent = {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    CardGroupBadge(text = "$grantedCount/2")
+                                                    NavigationChevron()
+                                                }
+                                            }
+                                        ) {
+                                            Text(strings.sectionPermissions)
+                                        }
                                     }
 
                                     item(
@@ -745,6 +743,77 @@ fun SettingsScreen(
                                             headlineContent = { Text(strings.resourceClearOverride) },
                                             supportingContent = strings.resourceClearOverrideDesc.takeIf { it.isNotBlank() }?.let { { Text(it) } }
                                         )
+                                    }
+                                }
+                            }
+                        }
+
+                        SettingsPage.PERMISSIONS -> {
+                            item("permissions_cards") {
+                                val badgeBg = MaterialTheme.colorScheme.tertiaryContainer
+                                val badgeFg = MaterialTheme.colorScheme.onTertiaryContainer
+                                val okBg = MaterialTheme.colorScheme.primaryContainer
+                                val okFg = MaterialTheme.colorScheme.onPrimaryContainer
+                                val warnBg = MaterialTheme.colorScheme.errorContainer
+                                val warnFg = MaterialTheme.colorScheme.onErrorContainer
+
+                                CardGroup(title = { Text(strings.sectionPermissions) }) {
+                                    formItem(
+                                        leadingContent = {
+                                            CardGroupIcon(
+                                                Icons.Default.FolderOpen,
+                                                containerColor = badgeBg,
+                                                contentColor = badgeFg
+                                            )
+                                        },
+                                        headlineContent = { Text(strings.permissionAllFilesTitle) },
+                                        supportingContent = { Text(strings.permissionAllFilesDesc) },
+                                        trailingContent = {
+                                            CardGroupBadge(
+                                                text = if (permissionStatus.allFilesGranted) strings.permissionGranted else strings.permissionNotGranted,
+                                                containerColor = if (permissionStatus.allFilesGranted) okBg else warnBg,
+                                                contentColor = if (permissionStatus.allFilesGranted) okFg else warnFg
+                                            )
+                                        }
+                                    ) {
+                                        if (permissionStatus.allFilesGranted) {
+                                            FilledTonalButton(onClick = { PlatformPermissions.requestAllFilesAccess() }) {
+                                                Text(strings.permissionOpenSettings)
+                                            }
+                                        } else {
+                                            Button(onClick = { PlatformPermissions.requestAllFilesAccess() }) {
+                                                Text(strings.permissionRequest)
+                                            }
+                                        }
+                                    }
+
+                                    formItem(
+                                        leadingContent = {
+                                            CardGroupIcon(
+                                                Icons.Default.Notifications,
+                                                containerColor = badgeBg,
+                                                contentColor = badgeFg
+                                            )
+                                        },
+                                        headlineContent = { Text(strings.permissionNotificationsTitle) },
+                                        supportingContent = { Text(strings.permissionNotificationsDesc) },
+                                        trailingContent = {
+                                            CardGroupBadge(
+                                                text = if (permissionStatus.notificationGranted) strings.permissionGranted else strings.permissionNotGranted,
+                                                containerColor = if (permissionStatus.notificationGranted) okBg else warnBg,
+                                                contentColor = if (permissionStatus.notificationGranted) okFg else warnFg
+                                            )
+                                        }
+                                    ) {
+                                        if (permissionStatus.notificationGranted) {
+                                            FilledTonalButton(onClick = { PlatformPermissions.requestNotificationPermission() }) {
+                                                Text(strings.permissionOpenSettings)
+                                            }
+                                        } else {
+                                            Button(onClick = { PlatformPermissions.requestNotificationPermission() }) {
+                                                Text(strings.permissionRequest)
+                                            }
+                                        }
                                     }
                                 }
                             }

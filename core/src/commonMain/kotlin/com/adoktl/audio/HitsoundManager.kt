@@ -1,7 +1,12 @@
 package com.adoktl.audio
 
+import com.adoktl.util.MonotonicProgress
+import com.adoktl.util.availableParallelism
+import com.adoktl.util.runParallelWorkers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 class HitsoundManager(
@@ -109,55 +114,101 @@ class HitsoundManager(
 
         val outputData = Array(numChannels) { FloatArray(bufferLength) }
 
-        var totalHits = activeGroups.sumOf { it.timestamps.size }
-        var processedHits = 0
-        var peakAmplitude = 0f
-
-        for (group in activeGroups) {
+        val totalHits = activeGroups.sumOf { it.timestamps.size }
+        val groupSamples = Array(activeGroups.size) { idx ->
+            val group = activeGroups[idx]
             val hitLen = hitDurations[group.type] ?: 0
-            val volScale = group.volume / 100f
-            val hitSamples = generateHitSamples(group.type, hitLen, sampleRate)
-
-            for (timestamp in group.timestamps) {
-                if (timestamp < 0) continue
-                val startSample = (timestamp * sampleRate).toInt()
-                val len = minOf(hitLen, bufferLength - startSample)
-
-                for (ch in 0 until numChannels) {
-                    val dst = outputData[ch]
-                    val src = if (ch < hitSamples.size) hitSamples[ch] else hitSamples.last()
-                    for (i in 0 until len) {
-                        val sample = dst[startSample + i] + src[i] * volScale
-                        dst[startSample + i] = sample
-                        val absVal = if (sample < 0) -sample else sample
-                        if (absVal > peakAmplitude) peakAmplitude = absVal
-                    }
-                }
-
-                processedHits++
-                if (totalHits > 0) {
-                    onProgress?.invoke(0.05 + (processedHits.toDouble() / totalHits) * 0.85)
-                }
+            generateHitSamples(group.type, hitLen, sampleRate)
+        }
+        val workerCount = if (totalHits >= 64 && bufferLength >= 8192) {
+            availableParallelism().coerceIn(1, 8)
+        } else {
+            1
+        }
+        val progress = MonotonicProgress(totalHits) { done, total ->
+            if (total > 0) {
+                onProgress?.invoke(0.05 + (done.toDouble() / total) * 0.85)
             }
         }
+        val reportStep = max(1, totalHits / 100)
+        val workerPeaks = FloatArray(workerCount)
+
+        runParallelWorkers(workerCount) { w ->
+            val rangeStart = ((w.toLong() * bufferLength) / workerCount).toInt()
+            val rangeEnd = (((w + 1L) * bufferLength) / workerCount).toInt()
+            var localPeak = 0f
+            var pendingDone = 0
+
+            for (gIdx in activeGroups.indices) {
+                val group = activeGroups[gIdx]
+                val hitLen = hitDurations[group.type] ?: 0
+                val volScale = group.volume / 100f
+                val hitSamples = groupSamples[gIdx]
+                val src0 = hitSamples[0]
+                val src1 = if (hitSamples.size > 1) hitSamples[1] else hitSamples[0]
+                val dst0 = outputData[0]
+                val dst1 = outputData[1]
+
+                for (timestamp in group.timestamps) {
+                    if (timestamp < 0) continue
+                    val startSample = (timestamp * sampleRate).toInt()
+                    if (startSample >= bufferLength) continue
+                    val endSample = startSample + hitLen
+                    if (endSample <= rangeStart || startSample >= rangeEnd) continue
+
+                    val mixStart = max(startSample, rangeStart)
+                    val mixEnd = min(endSample, rangeEnd)
+                    var srcIdx = mixStart - startSample
+                    for (i in mixStart until mixEnd) {
+                        val s0 = dst0[i] + src0[srcIdx] * volScale
+                        val s1 = dst1[i] + src1[srcIdx] * volScale
+                        dst0[i] = s0
+                        dst1[i] = s1
+                        val a0 = if (s0 < 0) -s0 else s0
+                        val a1 = if (s1 < 0) -s1 else s1
+                        if (a0 > localPeak) localPeak = a0
+                        if (a1 > localPeak) localPeak = a1
+                        srcIdx++
+                    }
+
+                    if (startSample in rangeStart until rangeEnd) {
+                        pendingDone++
+                        if (pendingDone >= reportStep) {
+                            progress.add(pendingDone)
+                            pendingDone = 0
+                        }
+                    }
+                }
+            }
+            if (pendingDone > 0) {
+                progress.add(pendingDone)
+            }
+            workerPeaks[w] = localPeak
+        }
+
+        val peakAmplitude = workerPeaks.maxOrNull() ?: 0f
 
         onProgress?.invoke(0.95)
 
         val TARGET_HEADROOM = 0.9f
         val gain = if (peakAmplitude > TARGET_HEADROOM) TARGET_HEADROOM / peakAmplitude else 1.0f
 
-        for (ch in 0 until numChannels) {
-            val d = outputData[ch]
+        runParallelWorkers(workerCount) { w ->
+            val rangeStart = ((w.toLong() * bufferLength) / workerCount).toInt()
+            val rangeEnd = (((w + 1L) * bufferLength) / workerCount).toInt()
+            val d0 = outputData[0]
+            val d1 = outputData[1]
             if (gain < 1.0f) {
-                for (i in d.indices) {
-                    d[i] = softClip((d[i] * gain).toDouble()).toFloat()
+                for (i in rangeStart until rangeEnd) {
+                    d0[i] = softClip((d0[i] * gain).toDouble()).toFloat()
+                    d1[i] = softClip((d1[i] * gain).toDouble()).toFloat()
                 }
             } else {
-                for (i in d.indices) {
-                    val absVal = if (d[i] < 0) -d[i] else d[i]
-                    if (absVal > 0.5f) {
-                        d[i] = softClip(d[i].toDouble()).toFloat()
-                    }
+                for (i in rangeStart until rangeEnd) {
+                    val v0 = d0[i]
+                    val v1 = d1[i]
+                    if ((if (v0 < 0) -v0 else v0) > 0.5f) d0[i] = softClip(v0.toDouble()).toFloat()
+                    if ((if (v1 < 0) -v1 else v1) > 0.5f) d1[i] = softClip(v1.toDouble()).toFloat()
                 }
             }
         }

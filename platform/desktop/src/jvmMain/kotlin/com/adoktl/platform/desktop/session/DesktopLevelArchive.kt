@@ -32,7 +32,7 @@ object DesktopLevelArchive {
         val allFileNames: List<String>,
         val normalizedToRawName: Map<String, String>,
         val tempDir: File,
-        private val zipHandle: CompatZipHandle
+        val zipHandle: CompatZipHandle
     ) : AutoCloseable {
         override fun close() {
             zipHandle.close()
@@ -118,17 +118,16 @@ object DesktopLevelArchive {
             songTitle = settings.song.trim()
         ) ?: return null
 
-        CompatZipArchive.open(zipRawFile).use { zip ->
-            val rawName = ctx.normalizedToRawName[pickedEntry] ?: pickedEntry
-            val ze = zip.getEntry(rawName) ?: findEntryCaseInsensitive(zip, pickedEntry) ?: return null
-            val ext = pickedEntry.substringAfterLast('.', "").lowercase()
-            val outName = if (ext.isNotEmpty()) "__adoktl_audio__.$ext" else "__adoktl_audio__"
-            val target = File(ctx.tempDir, outName)
-            zip.getInputStream(ze).use { input ->
-                FileOutputStream(target).use { output -> input.copyTo(output) }
-            }
-            return target
+        val zip = ctx.zipHandle
+        val rawName = ctx.normalizedToRawName[pickedEntry] ?: pickedEntry
+        val ze = zip.getEntry(rawName) ?: findEntryCaseInsensitive(zip, pickedEntry) ?: return null
+        val ext = pickedEntry.substringAfterLast('.', "").lowercase()
+        val outName = if (ext.isNotEmpty()) "__adoktl_audio__.$ext" else "__adoktl_audio__"
+        val target = File(ctx.tempDir, outName)
+        zip.getInputStream(ze).use { input ->
+            FileOutputStream(target).use { output -> input.copyTo(output, 64 * 1024) }
         }
+        return target
     }
 
     fun extractZipImages(
@@ -139,35 +138,34 @@ object DesktopLevelArchive {
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
     ) {
         if (imagePaths.isEmpty()) return
-        CompatZipArchive.open(zipRawFile).use { zip ->
-            val total = imagePaths.size
-            val extractedTargets = HashMap<String, File>()
-            for ((index, rawPath) in imagePaths.withIndex()) {
-                if (isCancelled()) return
-                val entryName = pickZipImageEntry(ctx.entryDir, rawPath, ctx.allFileNames)
-                if (entryName != null) {
-                    val safeRel = sanitizeRelativePath(rawPath)
-                    val target = File(ctx.tempDir, safeRel)
-                    target.parentFile?.mkdirs()
-                    val existing = extractedTargets[entryName]
-                    if (existing != null && existing.exists()) {
-                        if (existing.absolutePath != target.absolutePath && !target.exists()) {
-                            existing.copyTo(target, overwrite = false)
+        val zip = ctx.zipHandle
+        val total = imagePaths.size
+        val extractedTargets = HashMap<String, File>()
+        for ((index, rawPath) in imagePaths.withIndex()) {
+            if (isCancelled()) return
+            val entryName = pickZipImageEntry(ctx.entryDir, rawPath, ctx.allFileNames)
+            if (entryName != null) {
+                val safeRel = sanitizeRelativePath(rawPath)
+                val target = File(ctx.tempDir, safeRel)
+                target.parentFile?.mkdirs()
+                val existing = extractedTargets[entryName]
+                if (existing != null && existing.exists()) {
+                    if (existing.absolutePath != target.absolutePath && !target.exists()) {
+                        existing.copyTo(target, overwrite = false)
+                    }
+                } else if (!target.exists()) {
+                    val rawName = ctx.normalizedToRawName[entryName] ?: entryName
+                    val ze = zip.getEntry(rawName) ?: findEntryCaseInsensitive(zip, entryName)
+                    if (ze != null) {
+                        zip.getInputStream(ze).use { input ->
+                            FileOutputStream(target).use { output -> input.copyTo(output, 64 * 1024) }
                         }
-                    } else if (!target.exists()) {
-                        val rawName = ctx.normalizedToRawName[entryName] ?: entryName
-                        val ze = zip.getEntry(rawName) ?: findEntryCaseInsensitive(zip, entryName)
-                        if (ze != null) {
-                            zip.getInputStream(ze).use { input ->
-                                FileOutputStream(target).use { output -> input.copyTo(output) }
-                            }
-                            extractedTargets[entryName] = target
-                        }
+                        extractedTargets[entryName] = target
                     }
                 }
-                val done = index + 1
-                if (done == total || (done and 3) == 0) onProgress(done, total)
             }
+            val done = index + 1
+            if (done == total || (done and 3) == 0) onProgress(done, total)
         }
     }
 

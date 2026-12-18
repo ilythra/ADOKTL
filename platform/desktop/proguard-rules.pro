@@ -1,30 +1,42 @@
 # ADOKTL ProGuard Rules (Desktop)
+# Note: default-compose-desktop-rules.pro already keeps kotlin.**, org.jetbrains.skia.**,
+# org.jetbrains.skiko.**, and kotlinx.coroutines dispatcher service classes.
 
-# Keep Kotlin coroutines
--keepnames class kotlinx.coroutines.** { *; }
--keep class kotlinx.coroutines.** { *; }
+# Keep kotlinx.coroutines ServiceLoader implementations (SwingDispatcherFactory, etc.)
+-keep class * implements kotlinx.coroutines.internal.MainDispatcherFactory { *; }
+-keep class * implements kotlinx.coroutines.CoroutineExceptionHandler { *; }
 
-# Keep Compose runtime
--keep class androidx.compose.** { *; }
+# Keep kotlinx.serialization generated serializers & annotations
+-keepattributes *Annotation*, InnerClasses
+-keepclassmembers class kotlinx.serialization.json.** {
+    *** Companion;
+}
+-keepclasseswithmembers class * {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class com.adoktl.**$$serializer { *; }
+-keepclassmembers class com.adoktl.** {
+    *** Companion;
+}
 
-# Keep LWJGL
+# Keep Compose reflection / Lifecycle helpers
+-keepnames class androidx.lifecycle.** { *; }
+-keepclassmembers class * extends androidx.lifecycle.ViewModel {
+    <init>(...);
+}
+
+# Keep LWJGL JNI & native bindings
 -keep class org.lwjgl.** { *; }
 -keepclassmembers class org.lwjgl.** { *; }
--keep class org.jetbrains.skiko.** { *; }
--keepclassmembers class org.jetbrains.skiko.** { *; }
 -keep class com.sun.jna.** { *; }
 
-# Keep ADOKTL core
--keep class com.adoktl.** { *; }
+# Keep AWT / Swing / Compose desktop reflection entrypoints
+-keepclassmembers class androidx.compose.ui.text.platform.** { *; }
 
-# Keep serialization
--keep class kotlinx.serialization.** { *; }
-
-# Keep XZ compression
--keep class org.tukaani.xz.** { *; }
-
-# Dontwarn for missing native bindings & sun.misc.Unsafe
+# Dontwarn for optional / platform-specific JDK & native references
 -dontwarn sun.misc.**
+-dontwarn sun.font.**
+-dontwarn java.lang.foreign.**
 -dontwarn org.lwjgl.**
 -dontwarn org.jetbrains.skiko.**
 -dontwarn com.adoktl.platform.desktop.DesktopOpenGLBackend

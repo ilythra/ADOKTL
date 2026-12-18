@@ -1,8 +1,10 @@
 package com.adoktl.audio
 
 import com.adoktl.play.HitSoundEvent
+import com.adoktl.util.MonotonicProgress
+import com.adoktl.util.availableParallelism
+import com.adoktl.util.runParallelWorkers
 import kotlin.math.abs
-import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 
@@ -142,6 +144,38 @@ object PcmMixer {
         return if (soundPcmCache.containsKey(direct)) direct else "snd$type"
     }
 
+    private class DecodedHitFloat(
+        val frames: Int,
+        val left: FloatArray,
+        val right: FloatArray
+    )
+
+    private fun decodeHitToFloat(pcm: ByteArray): DecodedHitFloat {
+        val frames = pcm.size / 4
+        val left = FloatArray(frames)
+        val right = FloatArray(frames)
+        var off = 0
+        for (i in 0 until frames) {
+            left[i] = readShort(pcm, off) / 32768f
+            right[i] = readShort(pcm, off + 2) / 32768f
+            off += 4
+        }
+        return DecodedHitFloat(frames, left, right)
+    }
+
+    private fun softClip(x: Float): Float {
+        val absX = abs(x)
+        if (absX < 0.5f) return x
+        if (absX < 1.5f) return x * (1f - x * x / 3f)
+        return if (x < 0f) -1f else 1f
+    }
+
+    /**
+     * Multithreaded hitsound track synthesizer modeled on ADOJAS HitsoundManager:
+     * pre-decodes unique hit buffers to float once, mixes across CPU cores over
+     * disjoint output-frame slices (lock-free, zero duplicate large buffers), then
+     * normalizes peak headroom and packs 16-bit stereo PCM in parallel.
+     */
     fun synthesizeHitsoundTrack(
         events: List<HitSoundEvent>,
         soundPcmCache: Map<String, ByteArray>,
@@ -153,52 +187,139 @@ object PcmMixer {
             onProgress(0, 0)
             return null
         }
-        val maxHitFrames = events.maxOfOrNull { event ->
-            (soundPcmCache[resolveSoundKey(event.type, soundPcmCache)]?.size ?: 0) / 4
-        } ?: 0
-        if (maxHitFrames <= 0) {
+
+        val decodedHits = HashMap<String, DecodedHitFloat>()
+        val keyResolveCache = HashMap<String, String>()
+        var maxHitFrames = 0
+
+        val eventStarts = IntArray(events.size)
+        val eventHits = arrayOfNulls<DecodedHitFloat>(events.size)
+        val eventGains = FloatArray(events.size)
+        var validCount = 0
+
+        for (event in events) {
+            if (isCancelled()) return null
+            if (event.time < 0.0) continue
+            val resolvedKey = keyResolveCache.getOrPut(event.type) {
+                resolveSoundKey(event.type, soundPcmCache)
+            }
+            val hitFloat = decodedHits[resolvedKey] ?: run {
+                val pcm = soundPcmCache[resolvedKey] ?: return@run null
+                if (pcm.size < 4) return@run null
+                decodeHitToFloat(pcm).also { decodedHits[resolvedKey] = it }
+            } ?: continue
+            val start = (event.time * SAMPLE_RATE_INT).toInt()
+            if (start < 0) continue
+            if (hitFloat.frames > maxHitFrames) maxHitFrames = hitFloat.frames
+            eventStarts[validCount] = start
+            eventHits[validCount] = hitFloat
+            eventGains[validCount] = event.volume.toFloat()
+            validCount++
+        }
+
+        if (maxHitFrames <= 0 || validCount == 0) {
             onProgress(events.size, events.size)
             return null
         }
+
         val bufferFrames = ((totalDuration + maxHitFrames / SAMPLE_RATE_HZ + 1.0) * SAMPLE_RATE_HZ)
             .toInt().coerceAtLeast(SAMPLE_RATE_INT)
         val left = FloatArray(bufferFrames)
         val right = FloatArray(bufferFrames)
-        var processed = 0
-        val reportStep = max(1, events.size / 100)
-        onProgress(0, events.size)
-        for (event in events) {
-            if (isCancelled()) return null
-            val pcm = soundPcmCache[resolveSoundKey(event.type, soundPcmCache)] ?: continue
-            val frames = pcm.size / 4
-            val start = (event.time * SAMPLE_RATE_INT).toInt()
-            if (start < 0) continue
-            val len = min(frames, bufferFrames - start)
-            if (len <= 0) continue
-            val gain = event.volume.toFloat()
-            var src = 0
-            for (i in 0 until len) {
-                val l = readShort(pcm, src) / 32768f
-                val r = readShort(pcm, src + 2) / 32768f
-                left[start + i] += l * gain
-                right[start + i] += r * gain
-                src += 4
-            }
-            processed++
-            if (processed % reportStep == 0) {
-                onProgress(processed, events.size)
-            }
+
+        val workerCount = if (validCount >= 64 && bufferFrames >= 8192) {
+            availableParallelism().coerceIn(1, 8)
+        } else {
+            1
         }
+
+        val progress = MonotonicProgress(validCount, onProgress)
+        val reportStep = max(1, validCount / 100)
+        val workerPeaks = FloatArray(workerCount)
+        onProgress(0, validCount)
+
+        runParallelWorkers(workerCount) { w ->
+            val rangeStart = ((w.toLong() * bufferFrames) / workerCount).toInt()
+            val rangeEnd = (((w + 1L) * bufferFrames) / workerCount).toInt()
+            var localPeak = 0f
+            var pendingDone = 0
+
+            for (idx in 0 until validCount) {
+                if ((idx and 255) == 0 && isCancelled()) return@runParallelWorkers
+                val start = eventStarts[idx]
+                if (start >= bufferFrames) continue
+                val hit = eventHits[idx] ?: continue
+                val end = start + hit.frames
+                if (end <= rangeStart || start >= rangeEnd) continue
+
+                val mixStart = max(start, rangeStart)
+                val mixEnd = min(end, rangeEnd)
+                val gain = eventGains[idx]
+                val srcL = hit.left
+                val srcR = hit.right
+                var srcIdx = mixStart - start
+                for (dstIdx in mixStart until mixEnd) {
+                    val l = left[dstIdx] + srcL[srcIdx] * gain
+                    val r = right[dstIdx] + srcR[srcIdx] * gain
+                    left[dstIdx] = l
+                    right[dstIdx] = r
+                    val al = abs(l)
+                    val ar = abs(r)
+                    if (al > localPeak) localPeak = al
+                    if (ar > localPeak) localPeak = ar
+                    srcIdx++
+                }
+
+                if (start in rangeStart until rangeEnd) {
+                    pendingDone++
+                    if (pendingDone >= reportStep) {
+                        progress.add(pendingDone)
+                        pendingDone = 0
+                    }
+                }
+            }
+            if (pendingDone > 0) {
+                progress.add(pendingDone)
+            }
+            workerPeaks[w] = localPeak
+        }
+
         if (isCancelled()) return null
-        onProgress(events.size, events.size)
-        limitBuffer(left, right, bufferFrames, SAMPLE_RATE_INT)
-        if (isCancelled()) return null
+        progress.finish()
+
+        var globalPeak = 0f
+        for (p in workerPeaks) {
+            if (p > globalPeak) globalPeak = p
+        }
+        val targetHeadroom = 0.9f
+        val normGain = if (globalPeak > targetHeadroom) targetHeadroom / globalPeak else 1.0f
+
         val bytes = ByteArray(bufferFrames * 4)
-        var out = 0
-        for (i in 0 until bufferFrames) {
-            writeShort(bytes, out, left[i])
-            writeShort(bytes, out + 2, right[i])
-            out += 4
+        runParallelWorkers(workerCount) { w ->
+            val rangeStart = ((w.toLong() * bufferFrames) / workerCount).toInt()
+            val rangeEnd = (((w + 1L) * bufferFrames) / workerCount).toInt()
+            var out = rangeStart * 4
+            if (normGain < 1.0f) {
+                for (i in rangeStart until rangeEnd) {
+                    if ((i and 8191) == 0 && isCancelled()) return@runParallelWorkers
+                    val l = softClip(left[i] * normGain)
+                    val r = softClip(right[i] * normGain)
+                    writeShort(bytes, out, l)
+                    writeShort(bytes, out + 2, r)
+                    out += 4
+                }
+            } else {
+                for (i in rangeStart until rangeEnd) {
+                    if ((i and 8191) == 0 && isCancelled()) return@runParallelWorkers
+                    val rawL = left[i]
+                    val rawR = right[i]
+                    val l = if (abs(rawL) > 0.5f) softClip(rawL) else rawL
+                    val r = if (abs(rawR) > 0.5f) softClip(rawR) else rawR
+                    writeShort(bytes, out, l)
+                    writeShort(bytes, out + 2, r)
+                    out += 4
+                }
+            }
         }
         if (isCancelled()) return null
         return bytes
@@ -316,22 +437,5 @@ object PcmMixer {
             else -> return null
         }
         return toStereo44k(shorts, channels, sampleRate, speed)
-    }
-
-    private fun limitBuffer(left: FloatArray, right: FloatArray, length: Int, sampleRate: Int, threshold: Float = 0.9f) {
-        val attack = 1.0 - exp(-1.0 / max(1, (sampleRate * 0.002).toInt()))
-        val release = 1.0 - exp(-1.0 / max(1, (sampleRate * 0.080).toInt()))
-        var env = 0.0
-        for (i in 0 until length) {
-            val l = left[i]
-            val r = right[i]
-            val a = max(abs(l), abs(r))
-            env = if (a > env) env + (a - env) * attack else env + (a - env) * release
-            if (env > threshold) {
-                val g = (threshold / env).toFloat()
-                left[i] = l * g
-                right[i] = r * g
-            }
-        }
     }
 }

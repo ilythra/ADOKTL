@@ -2,9 +2,7 @@ package com.adoktl.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.FolderOpen
+import com.adoktl.ui.icons.Icons
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,7 +18,8 @@ import com.adoktl.ui.i18n.LocalStrings
 data class LevelEntry(
     val json: String,
     val title: String,
-    val baseUri: String? = null
+    val baseUri: String? = null,
+    val filePath: String? = null
 )
 
 data class FilePickResult(
@@ -128,7 +127,7 @@ fun LevelSelectScreen(
                             }
                             result.levels.size == 1 -> {
                                 val only = result.levels[0]
-                                onFileSelected(FilePickResult(only.json, only.title, only.baseUri ?: result.baseUri))
+                                onFileSelected(FilePickResult(only.json, only.title, only.baseUri ?: result.baseUri, filePath = only.filePath))
                             }
                             else -> {
                                 pickResult = result
@@ -151,7 +150,7 @@ fun LevelSelectScreen(
                 ) {
                     levels.forEach { entry ->
                         Card(
-                            onClick = { onFileSelected(FilePickResult(entry.json, entry.title, entry.baseUri ?: pickResult?.baseUri)) },
+                            onClick = { onFileSelected(FilePickResult(entry.json, entry.title, entry.baseUri ?: pickResult?.baseUri, filePath = entry.filePath)) },
                             shape = RoundedCornerShape(12.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow

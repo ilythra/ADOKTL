@@ -10,7 +10,7 @@ on:
       release_version:
         description: 'Version tag (e.g. 2.6.5-beta2 or 2.6.5)'
         required: false
-        default: '0.1.0-beta29'
+        default: '0.1.1'
 
 permissions:
   contents: write
@@ -251,7 +251,7 @@ jobs:
           if-no-files-found: error
 
   jvm:
-    name: Build Cross-Platform JAR & Self-Contained Scripts (.ps1 / .sh)
+    name: Build Per-Platform JAR & Self-Contained Scripts (.ps1 / .sh)
     needs: [verify]
     runs-on: ubuntu-latest
     steps:
@@ -272,18 +272,27 @@ jobs:
             ${{ runner.os }}-release-jvm-
             ${{ runner.os }}-gradle-
 
-      - name: Build base & full Uber JARs and scripts
+      - name: Build per-platform base & full Uber JARs and scripts
         run: |
           RAW_TAG="${{ inputs.release_version || github.ref_name }}"
           RAW_TAG="${RAW_TAG#v}"
           chmod +x gradlew
           mkdir -p release-out
 
-          for VARIANT in base full; do
-            ./gradlew :platform:desktop:packageUberJar :platform:desktop:packageLaunchScripts -Padoktl.version="${RAW_TAG}" -Padoktl.variant="${VARIANT}" --stacktrace
-            cp "platform/desktop/build/uberJars/adoktl-jvm-all-${VARIANT}.jar" "release-out/"
-            cp "platform/desktop/build/launchScripts/adoktl-jvm-all-${VARIANT}.ps1" "release-out/"
-            cp "platform/desktop/build/launchScripts/adoktl-jvm-all-${VARIANT}.sh" "release-out/"
+          for TARGET in windows-x64 linux-x64 macos-x64 macos-arm64; do
+            for VARIANT in base full; do
+              if [ "$TARGET" = "windows-x64" ] || [ "$VARIANT" = "full" ]; then
+                ./gradlew :platform:desktop:packageUberJar :platform:desktop:packageLaunchScripts -Padoktl.version="${RAW_TAG}" -Padoktl.variant="${VARIANT}" -Padoktl.target="${TARGET}" --stacktrace
+              else
+                ./gradlew :platform:desktop:packageUberJar -Padoktl.version="${RAW_TAG}" -Padoktl.variant="${VARIANT}" -Padoktl.target="${TARGET}" --stacktrace
+              fi
+              cp "platform/desktop/build/uberJars/adoktl-jvm-${TARGET}-${VARIANT}.jar" "release-out/"
+              if [ "$TARGET" = "windows-x64" ]; then
+                cp "platform/desktop/build/launchScripts/adoktl-jvm-${TARGET}-${VARIANT}.ps1" "release-out/"
+              elif [ "$VARIANT" = "full" ]; then
+                cp "platform/desktop/build/launchScripts/adoktl-jvm-${TARGET}-full.sh" "release-out/"
+              fi
+            done
           done
           ls -lh release-out/
 
@@ -324,8 +333,9 @@ jobs:
           mkdir -p release-out
 
           for VARIANT in base full; do
-            ./gradlew :platform:desktop:packageDeb :platform:desktop:createDistributable -Padoktl.version="${RAW_TAG}" -Padoktl.variant="${VARIANT}" --stacktrace
-            DEB_FILE="$(find platform/desktop/build/compose/binaries -type f -name '*.deb' | head -n 1)"
+            rm -rf platform/desktop/build/compose/binaries/main-release
+            ./gradlew :platform:desktop:packageReleaseDeb :platform:desktop:createReleaseDistributable -Padoktl.version="${RAW_TAG}" -Padoktl.variant="${VARIANT}" --stacktrace
+            DEB_FILE="$(find platform/desktop/build/compose/binaries/main-release -type f -name '*.deb' | head -n 1)"
             if [ -z "$DEB_FILE" ]; then
               echo "::error::Linux .deb package not found for $VARIANT!"
               exit 1
@@ -334,9 +344,9 @@ jobs:
 
             APP_DIR=""
             for candidate in \
-              "platform/desktop/build/compose/binaries/main/app/adoktl" \
-              "platform/desktop/build/compose/binaries/main/app/ADOKTL" \
-              "platform/desktop/build/compose/binaries/main/app"; do
+              "platform/desktop/build/compose/binaries/main-release/app/adoktl" \
+              "platform/desktop/build/compose/binaries/main-release/app/ADOKTL" \
+              "platform/desktop/build/compose/binaries/main-release/app"; do
               if [ -d "$candidate" ]; then
                 APP_DIR="$candidate"
                 break
@@ -390,10 +400,11 @@ jobs:
           New-Item -ItemType Directory -Force -Path release-out | Out-Null
 
           foreach ($variant in @('base', 'full')) {
-            .\gradlew.bat :platform:desktop:packageMsi :platform:desktop:createDistributable "-Padoktl.version=$rawTag" "-Padoktl.variant=$variant" --stacktrace
+            Remove-Item -Recurse -Force platform/desktop/build/compose/binaries/main-release -ErrorAction SilentlyContinue
+            .\gradlew.bat :platform:desktop:packageReleaseMsi :platform:desktop:createReleaseDistributable "-Padoktl.version=$rawTag" "-Padoktl.variant=$variant" --stacktrace
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-            $msi = Get-ChildItem -Path platform/desktop/build/compose/binaries -Recurse -Filter *.msi | Select-Object -First 1
+            $msi = Get-ChildItem -Path platform/desktop/build/compose/binaries/main-release -Recurse -Filter *.msi | Select-Object -First 1
             if (-not $msi) {
               Write-Error "Windows .msi installer not found for $variant!"
               exit 1
@@ -401,9 +412,9 @@ jobs:
             Copy-Item $msi.FullName "release-out/adoktl-windows-x64-$variant.msi"
 
             $appDir = @(
-              "platform/desktop/build/compose/binaries/main/app/ADOKTL",
-              "platform/desktop/build/compose/binaries/main/app",
-              "platform/desktop/build/compose/binaries/main/distributable"
+              "platform/desktop/build/compose/binaries/main-release/app/ADOKTL",
+              "platform/desktop/build/compose/binaries/main-release/app",
+              "platform/desktop/build/compose/binaries/main-release/distributable"
             ) | Where-Object { Test-Path $_ } | Select-Object -First 1
             if ($appDir) {
               Compress-Archive -Path "$appDir/*" -DestinationPath "release-out/adoktl-windows-x64-$variant.zip" -Force
@@ -482,10 +493,10 @@ jobs:
             - **Android Universal Full APK**: `adoktl-android-universal-full.apk`
             - **Android Universal Base APK**: `adoktl-android-universal-base.apk`
 
-            ### Cross-Platform JVM & One-Click Scripts
-            - **Cross-Platform JAR**: `adoktl-jvm-all-full.jar` / `adoktl-jvm-all-base.jar`
-            - **Windows One-Click Script (Self-Contained JAR)**: `adoktl-jvm-all-full.ps1` / `adoktl-jvm-all-base.ps1`
-            - **Linux/macOS One-Click Script (Self-Contained JAR)**: `adoktl-jvm-all-full.sh` / `adoktl-jvm-all-base.sh`
+            ### JVM & One-Click Scripts
+            - **Per-Platform JARs**: `adoktl-jvm-{windows-x64,linux-x64,macos-x64,macos-arm64}-{full,base}.jar`
+            - **Windows One-Click Script (Self-Contained JAR)**: `adoktl-jvm-windows-x64-full.ps1` / `adoktl-jvm-windows-x64-base.ps1`
+            - **Linux/macOS One-Click Script (Full Only)**: `adoktl-jvm-{linux-x64,macos-x64,macos-arm64}-full.sh`
 
             ### Windows & Linux Installers
             - **Windows x64**: `adoktl-windows-x64-full.msi`, `adoktl-windows-x64-full.zip`, `adoktl-windows-x64-base.msi`, `adoktl-windows-x64-base.zip`

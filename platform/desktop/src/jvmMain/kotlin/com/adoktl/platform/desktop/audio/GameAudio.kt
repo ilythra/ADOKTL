@@ -325,8 +325,21 @@ class GameAudio {
         }
     }
 
-    fun loadBundledHitsounds() {
-        for (name in PcmMixer.BUNDLED_HITSOUNDS) {
+    fun loadBundledHitsounds(neededTypes: Set<String>? = null) {
+        val targetNames = if (neededTypes != null) {
+            val emptyMap = emptyMap<String, ByteArray>()
+            val resolved = HashSet<String>()
+            for (t in neededTypes) {
+                resolved.add(PcmMixer.resolveSoundKey(t, emptyMap))
+                resolved.add("snd$t")
+                resolved.add(t)
+            }
+            PcmMixer.BUNDLED_HITSOUNDS.filter { it in resolved }.ifEmpty { listOf("sndKick") }
+        } else {
+            PcmMixer.BUNDLED_HITSOUNDS
+        }
+
+        for (name in targetNames) {
             if (soundCache.containsKey(name)) continue
             try {
                 val bytes = ResourcePackManager.openAssetBytes("sounds/$name.wav")

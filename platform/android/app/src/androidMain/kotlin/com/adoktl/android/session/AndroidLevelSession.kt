@@ -1,15 +1,17 @@
 package com.adoktl.android.session
 
 import android.content.Context
+import android.net.Uri
 import android.opengl.GLSurfaceView
 import com.adoktl.android.audio.AndroidGameAudio
 import com.adoktl.android.gfx.AndroidAssets
+import com.adoktl.android.service.AdoktlKeepAliveService
 import com.adoktl.level.LevelData
 import com.adoktl.level.LevelParser
+import com.adoktl.play.LevelLoadCoordinator
 import com.adoktl.play.LevelPlayer
 import com.adoktl.play.PlayState
 import com.adoktl.play.TimelineOverview
-import com.adoktl.play.isEnabled
 import com.adoktl.play.resolvePlaybackElapsed
 import com.adoktl.render.gfx.GlesDevice
 import com.adoktl.render.gfx.SceneAssets
@@ -110,6 +112,9 @@ class AndroidLevelSession(
     @Volatile private var chosenMaxEdge = 0
     @Volatile private var resolvedBaseDir: String? = baseDir
     @Volatile private var resolvedExplicitAudio: String? = explicitAudio
+    @Volatile private var resolvedSafAudioUri: Uri? = null
+    @Volatile private var resolvedSafAudioName: String? = null
+    @Volatile private var resolvedSafImageUris: Map<String, Uri> = emptyMap()
     private var sessionTempDir: File? = null
     private var gpuUploadSession: AndroidAssets.GpuUploadSession? = null
     private var loadThread: Thread? = null
@@ -181,6 +186,8 @@ class AndroidLevelSession(
                         imagePaths = p.requiredImages,
                         texts = p.requiredTexts,
                         maxTextureEdge = chosenMaxEdge,
+                        context = appContext,
+                        safImageUris = resolvedSafImageUris,
                         isCancelled = { disposed }
                     )
                 }
@@ -200,6 +207,14 @@ class AndroidLevelSession(
             r.beginFrame(surfaceWidth, surfaceHeight, 0xFF000000.toInt())
             r.endFrame()
             lastNanos = frameStart
+            try { Thread.sleep(32) } catch (_: InterruptedException) {}
+            return
+        }
+        if (!ready) {
+            r.beginFrame(surfaceWidth, surfaceHeight, 0xFF000000.toInt())
+            r.endFrame()
+            lastNanos = frameStart
+            try { Thread.sleep(32) } catch (_: InterruptedException) {}
             return
         }
         frame(r, surfaceWidth, surfaceHeight)
@@ -230,21 +245,40 @@ class AndroidLevelSession(
 
     private fun prepare() {
         try {
-            val sourceFile = levelFilePath?.takeIf { it.isNotBlank() }?.let { File(it) }
+            val rawSource = levelFilePath?.takeIf { it.isNotBlank() }
+            val sourceUri = rawSource?.takeIf { it.startsWith("content://") || it.startsWith("file://") }?.let { Uri.parse(it) }
+            val directSourceFile: File? = when {
+                rawSource == null -> null
+                sourceUri != null -> AndroidSafResolver.resolveDirectFile(appContext, sourceUri)
+                else -> File(rawSource)
+            }
+            val displayTitle = directSourceFile?.name
+                ?: sourceUri?.let { AndroidLevelArchive.queryDisplayName(appContext, it) }
+                ?: "Chart"
+            AdoktlKeepAliveService.startOrUpdate(
+                context = appContext,
+                title = displayTitle,
+                text = "Loading chart in background...",
+                isPlayback = false
+            )
+
             val parsed: LevelData
             val createdPlayer: LevelPlayer
 
-            if (levelJson.isBlank() && sourceFile != null && AndroidLevelArchive.isIlytxFile(sourceFile)) {
-                val sizeKb = max(1L, sourceFile.length() / 1024L)
+            val isIlytx = rawSource != null && AndroidLevelArchive.isIlytxPathOrUri(appContext, rawSource)
+            val isZip = rawSource != null && !isIlytx && AndroidLevelArchive.isZipPathOrUri(appContext, rawSource)
+
+            if (levelJson.isBlank() && rawSource != null && isIlytx) {
+                val sizeKb = max(1L, AndroidLevelArchive.querySourceSizeBytes(appContext, rawSource) / 1024L)
                 _loadState.value = LevelLoadState(
                     visible = true,
                     progress = 0.02f,
                     stage = "Decompressing ilytx archive",
                     detail = "$sizeKb KB"
                 )
-                val extracted = AndroidLevelArchive.extractIlytx(
+                val extracted = AndroidLevelArchive.extractIlytxFromPathOrUri(
                     context = appContext,
-                    file = sourceFile,
+                    pathOrUri = rawSource,
                     isCancelled = { disposed }
                 ) { stage, frac ->
                     if (!disposed) {
@@ -276,24 +310,89 @@ class AndroidLevelSession(
                     showTrail = appSettings.showTrail
                     trailSampleMode = appSettings.trailSampleMode
                 }
-            } else if (levelJson.isBlank() && sourceFile != null && AndroidLevelArchive.isZipFile(sourceFile)) {
-                val sizeKb = max(1L, sourceFile.length() / 1024L)
+            } else if (levelJson.isBlank() && rawSource != null && isZip) {
+                val sizeKb = max(1L, AndroidLevelArchive.querySourceSizeBytes(appContext, rawSource) / 1024L)
                 _loadState.value = LevelLoadState(
                     visible = true,
                     progress = 0.02f,
                     stage = "Extracting ZIP archive",
                     detail = "$sizeKb KB"
                 )
-                AndroidLevelArchive.openZipChart(appContext, sourceFile, archiveEntry).use { zipCtx ->
-                    sessionTempDir = zipCtx.tempDir
-                    resolvedBaseDir = zipCtx.tempDir.absolutePath
-                    if (disposed) return
+                if (directSourceFile != null) {
+                    AndroidLevelArchive.openZipChart(appContext, directSourceFile, archiveEntry).use { zipCtx ->
+                        sessionTempDir = zipCtx.tempDir
+                        resolvedBaseDir = zipCtx.tempDir.absolutePath
+                        if (disposed) return
 
-                    parsed = zipCtx.levelData
+                        parsed = zipCtx.levelData
+                        level = parsed
+                        _loadState.value = LevelLoadState(
+                            visible = true,
+                            progress = 0.14f,
+                            stage = "Building chart & timeline",
+                            detail = "${parsed.angleData.size} tiles"
+                        )
+                        createdPlayer = LevelPlayer(parsed).apply {
+                            showTrail = appSettings.showTrail
+                            trailSampleMode = appSettings.trailSampleMode
+                        }
+                        if (disposed) return
+
+                        val audioFile = AndroidLevelArchive.extractZipAudio(zipCtx, directSourceFile)
+                        if (audioFile != null) {
+                            resolvedExplicitAudio = audioFile.absolutePath
+                        }
+                        val neededImages = ArrayList<String>(createdPlayer.requiredImages.size + 1).apply {
+                            addAll(createdPlayer.requiredImages)
+                            if (parsed.settings.trackTexture.isNotBlank()) add(parsed.settings.trackTexture)
+                        }
+                        if (neededImages.isNotEmpty()) {
+                            AndroidLevelArchive.extractZipImages(
+                                ctx = zipCtx,
+                                zipRawFile = directSourceFile,
+                                imagePaths = neededImages,
+                                isCancelled = { disposed }
+                            ) { done, total ->
+                                val frac = if (total > 0) done.toFloat() / total else 1f
+                                _loadState.value = LevelLoadState(
+                                    visible = true,
+                                    progress = (0.18f + frac * 0.12f).coerceIn(0.18f, 0.30f),
+                                    stage = "Extracting ZIP archive",
+                                    detail = "$done / $total images"
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    val uri = sourceUri ?: throw IllegalStateException("Invalid ZIP source: $rawSource")
+                    val streamed = AndroidLevelArchive.extractZipChartFromUri(
+                        context = appContext,
+                        uri = uri,
+                        targetEntryPath = archiveEntry,
+                        isCancelled = { disposed }
+                    ) { done, total ->
+                        val frac = if (total > 0) done.toFloat() / total else 1f
+                        _loadState.value = LevelLoadState(
+                            visible = true,
+                            progress = (0.12f + frac * 0.16f).coerceIn(0.12f, 0.28f),
+                            stage = "Extracting ZIP archive",
+                            detail = "$done / $total images"
+                        )
+                    }
+                    if (disposed) {
+                        streamed.tempDir.deleteRecursively()
+                        return
+                    }
+                    sessionTempDir = streamed.tempDir
+                    resolvedBaseDir = streamed.tempDir.absolutePath
+                    if (streamed.explicitAudio != null) {
+                        resolvedExplicitAudio = streamed.explicitAudio
+                    }
+                    parsed = streamed.levelData
                     level = parsed
                     _loadState.value = LevelLoadState(
                         visible = true,
-                        progress = 0.14f,
+                        progress = 0.28f,
                         stage = "Building chart & timeline",
                         detail = "${parsed.angleData.size} tiles"
                     )
@@ -301,39 +400,24 @@ class AndroidLevelSession(
                         showTrail = appSettings.showTrail
                         trailSampleMode = appSettings.trailSampleMode
                     }
-                    if (disposed) return
-
-                    val audioFile = AndroidLevelArchive.extractZipAudio(zipCtx, sourceFile)
-                    if (audioFile != null) {
-                        resolvedExplicitAudio = audioFile.absolutePath
-                    }
-                    val neededImages = ArrayList<String>(createdPlayer.requiredImages.size + 1).apply {
-                        addAll(createdPlayer.requiredImages)
-                        if (parsed.settings.trackTexture.isNotBlank()) add(parsed.settings.trackTexture)
-                    }
-                    if (neededImages.isNotEmpty()) {
-                        AndroidLevelArchive.extractZipImages(
-                            ctx = zipCtx,
-                            zipRawFile = sourceFile,
-                            imagePaths = neededImages,
-                            isCancelled = { disposed }
-                        ) { done, total ->
-                            val frac = if (total > 0) done.toFloat() / total else 1f
-                            _loadState.value = LevelLoadState(
-                                visible = true,
-                                progress = (0.18f + frac * 0.12f).coerceIn(0.18f, 0.30f),
-                                stage = "Extracting ZIP archive",
-                                detail = "$done / $total images"
-                            )
-                        }
-                    }
                 }
             } else {
-                val rawJson = if (levelJson.isBlank() && sourceFile != null) {
-                    sourceFile.readText()
+                val rawJson = if (levelJson.isBlank() && rawSource != null) {
+                    if (directSourceFile != null) {
+                        directSourceFile.readText(Charsets.UTF_8)
+                    } else {
+                        AndroidLevelArchive.readTextFromPathOrUri(appContext, rawSource)
+                    }
                 } else {
                     levelJson
                 }
+                if (disposed) return
+                _loadState.value = LevelLoadState(
+                    visible = true,
+                    progress = 0.08f,
+                    stage = "Parsing level",
+                    detail = "${max(1, rawJson.length / 1024)} KB"
+                )
                 parsed = LevelParser.parse(rawJson)
                 if (disposed) return
                 level = parsed
@@ -354,93 +438,103 @@ class AndroidLevelSession(
             player = createdPlayer
             timelineOverview = overview
 
+            // If opened via SAF folder tree, resolve direct content:// URIs without copying assets to disk.
             AndroidSafResolver.parseSafRef(resolvedBaseDir)?.let { safRef ->
-                val stagingDir = sessionTempDir ?: AndroidLevelArchive.createSessionTempDir(appContext, "saf").also {
-                    sessionTempDir = it
-                }
                 _loadState.value = LevelLoadState(
                     visible = true,
-                    progress = 0.22f,
+                    progress = 0.24f,
                     stage = "Reading level assets"
                 )
-                val stagedAudio = AndroidSafResolver.stageNeededAssets(
+                val safAssets = AndroidSafResolver.resolveNeededSafAssets(
                     context = appContext,
                     safRef = safRef,
                     level = parsed,
                     player = createdPlayer,
-                    stagingDir = stagingDir,
                     isCancelled = { disposed }
-                ) { done, total ->
-                    val frac = if (total > 0) done.toFloat() / total else 1f
-                    _loadState.value = LevelLoadState(
-                        visible = true,
-                        progress = (0.22f + frac * 0.09f).coerceIn(0.22f, 0.31f),
-                        stage = "Reading level assets",
-                        detail = "$done / $total files"
-                    )
-                }
+                )
                 if (disposed) return
-                if (stagedAudio != null) {
-                    resolvedExplicitAudio = stagedAudio.absolutePath
-                }
-                resolvedBaseDir = stagingDir.absolutePath
+                resolvedSafAudioUri = safAssets.audioUri
+                resolvedSafAudioName = safAssets.audioName
+                resolvedSafImageUris = safAssets.imageUris
+                resolvedBaseDir = null
             }
 
-            val (musicFile, pitch, volume) = resolveMusic(parsed)
-            _loadState.value = LevelLoadState(
-                visible = true,
-                progress = 0.32f,
-                stage = "Loading music",
-                detail = musicFile?.name ?: "No audio"
-            )
-            audio.loadMusic(musicFile?.absolutePath, pitch, volume)
-            if (disposed) return
-            waveformPeaks = audio.extractWaveformPeaks(640)
-
-            _loadState.value = LevelLoadState(
-                visible = true,
-                progress = 0.44f,
-                stage = "Loading hitsounds"
-            )
-            audio.loadBundledHitsounds(appContext.assets)
-            if (disposed) return
-
-            val settings = parsed.settings
-            val separate = isEnabled(settings.separateCountdownTime, true)
-            val countdown = (settings.countdownTicks.takeIf { it > 0 } ?: 4) *
-                (60.0 / (settings.bpm.takeIf { it > 0 } ?: 100.0))
-            musicStartDelay = if (separate) countdown else 0.0
-            hitTimeOrigin = createdPlayer.chart.timeOrigin()
-            audioStartOffsetSeconds = musicStartDelay - hitTimeOrigin
-            audioDurationSeconds = audio.musicDurationSeconds()
+            val (delaySec, originSec) = LevelLoadCoordinator.computeSyncTiming(parsed, createdPlayer.chart)
+            musicStartDelay = delaySec
+            hitTimeOrigin = originSec
 
             val hitEvents = createdPlayer.hitEventsForSynthesis()
+            val neededHitTypes = LevelLoadCoordinator.collectNeededHitsoundTypes(hitEvents)
+
+            val (musicFile, pitch, volume) = resolveMusic(parsed)
+            val safMusicUri = resolvedSafAudioUri
+            val safMusicName = resolvedSafAudioName
+            val musicLabel = safMusicName ?: musicFile?.name ?: "No audio"
+            val imgCount = createdPlayer.requiredImages.size
+            val txtCount = createdPlayer.requiredTexts.size
+
             _loadState.value = LevelLoadState(
                 visible = true,
-                progress = 0.50f,
+                progress = 0.34f,
                 stage = "Synthesizing hitsounds",
                 detail = "0 / ${hitEvents.size} hits"
             )
-            audio.synthesizeHitsounds(
-                hitEvents,
-                createdPlayer.chart.totalDuration() + 2.0,
-                isCancelled = { disposed }
-            ) { done, total ->
-                val frac = if (total > 0) done.toFloat() / total else 1f
-                _loadState.value = LevelLoadState(
-                    visible = true,
-                    progress = (0.50f + frac * 0.28f).coerceIn(0.50f, 0.78f),
-                    stage = "Synthesizing hitsounds",
-                    detail = "$done / $total hits"
-                )
-            }
+
+            val parallelProbe = LevelLoadCoordinator.runParallelMediaAndProbe(
+                needProbe = imgCount > 0 || txtCount > 0,
+                musicLabel = musicLabel,
+                isCancelled = { disposed },
+                loadMusic = {
+                    if (safMusicUri != null) {
+                        audio.loadMusicFromUri(
+                            context = appContext,
+                            uri = safMusicUri,
+                            displayName = safMusicName ?: "audio",
+                            pitchPercent = pitch,
+                            volumePercent = volume
+                        )
+                    } else if (musicFile != null) {
+                        audio.loadMusic(musicFile.absolutePath, pitch, volume)
+                    }
+                    if (!disposed) {
+                        waveformPeaks = audio.extractWaveformPeaks(640)
+                    }
+                },
+                loadAndSynthesizeHitsounds = {
+                    audio.loadBundledHitsounds(appContext.assets, neededHitTypes)
+                    if (disposed) return@runParallelMediaAndProbe
+                    audio.synthesizeHitsounds(
+                        hitEvents,
+                        createdPlayer.chart.totalDuration() + 2.0,
+                        isCancelled = { disposed }
+                    ) { done, total ->
+                        val frac = if (total > 0) done.toFloat() / total else 1f
+                        _loadState.value = LevelLoadState(
+                            visible = true,
+                            progress = (0.36f + frac * 0.42f).coerceIn(0.36f, 0.78f),
+                            stage = "Synthesizing hitsounds",
+                            detail = "$done / $total hits"
+                        )
+                    }
+                },
+                probeTextures = {
+                    AndroidAssets.probeLevelTextures(
+                        baseDir = resolvedBaseDir,
+                        imagePaths = createdPlayer.requiredImages,
+                        texts = createdPlayer.requiredTexts,
+                        context = appContext,
+                        safImageUris = resolvedSafImageUris
+                    )
+                }
+            )
             if (disposed) return
+
+            audioStartOffsetSeconds = musicStartDelay - hitTimeOrigin
+            audioDurationSeconds = audio.musicDurationSeconds()
             hitTrackDurationSeconds = audio.hitTrackDurationSeconds()
             audio.hitsoundEnabled = appSettings.hitsoundEnabled
             audio.configureSync(musicStartDelay, hitTimeOrigin)
 
-            val imgCount = createdPlayer.requiredImages.size
-            val txtCount = createdPlayer.requiredTexts.size
             if (imgCount > 0 || txtCount > 0) {
                 val totalRes = imgCount + txtCount
                 var waitedMs = 0
@@ -449,10 +543,12 @@ class AndroidLevelSession(
                     waitedMs += 15
                 }
                 val gpuSnap = GlesDevice.lastKnownGpuLimits
-                val probe = AndroidAssets.probeLevelTextures(
+                val probe = parallelProbe ?: AndroidAssets.probeLevelTextures(
                     baseDir = resolvedBaseDir,
                     imagePaths = createdPlayer.requiredImages,
-                    texts = createdPlayer.requiredTexts
+                    texts = createdPlayer.requiredTexts,
+                    context = appContext,
+                    safImageUris = resolvedSafImageUris
                 )
                 val budget = AndroidAssets.assessTextureMemory(appContext, probe, gpuSnap)
                 var maxEdge = 0
@@ -501,6 +597,8 @@ class AndroidLevelSession(
                     texts = createdPlayer.requiredTexts,
                     maxTextureEdge = maxEdge,
                     estimatedRawBytes = probe.totalRawBytes,
+                    context = appContext,
+                    safImageUris = resolvedSafImageUris,
                     isCancelled = { disposed }
                 ) { done, total ->
                     val frac = if (total > 0) done.toFloat() / total else 1f
@@ -525,6 +623,12 @@ class AndroidLevelSession(
             }
             ready = true
             _isReady.value = true
+            AdoktlKeepAliveService.startOrUpdate(
+                context = appContext,
+                title = displayTitle,
+                text = "Ready",
+                isPlayback = true
+            )
             _loadState.value = LevelLoadState(
                 visible = true,
                 progress = 0.95f,
@@ -534,6 +638,7 @@ class AndroidLevelSession(
         } catch (t: Throwable) {
             if (t is VirtualMachineError && t !is OutOfMemoryError) throw t
             decodedLevelAssets = null
+            AdoktlKeepAliveService.stop(appContext)
             if (t is OutOfMemoryError) System.gc()
             if (!disposed) {
                 _loadState.value = LevelLoadState(
@@ -580,7 +685,7 @@ class AndroidLevelSession(
                     baseAssets ?: renderer.assets,
                     decoded
                 ).also { gpuUploadSession = it }
-                val merged = upload.uploadStep(d, maxNanos = 35_000_000L)
+                val merged = upload.uploadStep(d, maxNanos = 16_000_000L)
                 val frac = if (upload.total > 0) upload.uploaded.toFloat() / upload.total else 1f
                 if (!firstFrameCompleted) {
                     _loadState.value = LevelLoadState(
@@ -958,13 +1063,15 @@ class AndroidLevelSession(
     fun dispose() {
         if (disposed) return
         disposed = true
+        AdoktlKeepAliveService.stop(appContext)
         synchronized(texturePromptLock) {
             texturePromptChoice = TexturePromptChoice.CANCEL
             texturePromptLock.notifyAll()
         }
-        loadThread?.join(500)
+        val lt = loadThread
         loadThread = null
-        audio.dispose()
+        val tempDirToClean = sessionTempDir
+        sessionTempDir = null
         device?.dispose()
         device = null
         renderer = null
@@ -976,10 +1083,14 @@ class AndroidLevelSession(
         player = null
         level = null
         started = false
-        sessionTempDir?.let { dir ->
-            try { dir.deleteRecursively() } catch (_: Throwable) {}
+        Thread({
+            try { lt?.join(500) } catch (_: InterruptedException) {}
+            try { audio.dispose() } catch (_: Throwable) {}
+            try { tempDirToClean?.deleteRecursively() } catch (_: Throwable) {}
+        }, "ADOKTL-Dispose").apply {
+            isDaemon = true
+            start()
         }
-        sessionTempDir = null
     }
 
     private fun resolveMusic(parsed: LevelData): Triple<File?, Double, Double> {

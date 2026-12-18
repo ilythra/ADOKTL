@@ -114,6 +114,7 @@ data class Strings(
     val stageInspectingArchive: String,
     val stageExtractingZip: String,
     val stageDecompressingIlytx: String,
+    val stageReadingAssets: String,
     val stageParsingLevel: String,
     val stageBuildingTimeline: String,
     val stageLoadingMusic: String,
@@ -239,6 +240,18 @@ data class Strings(
     val checkUpdatesOpenRelease: String,
     val checkUpdatesFailed: (String) -> String,
 
+    // Android Permissions
+    val sectionPermissions: String,
+    val permissionsSummary: String,
+    val permissionGranted: String,
+    val permissionNotGranted: String,
+    val permissionRequest: String,
+    val permissionOpenSettings: String,
+    val permissionAllFilesTitle: String,
+    val permissionAllFilesDesc: String,
+    val permissionNotificationsTitle: String,
+    val permissionNotificationsDesc: String,
+
     // Zip Level Chooser & Import Error
     val zipDialogTitle: String,
     val zipDialogHint: String,
@@ -252,6 +265,7 @@ data class Strings(
         "Inspecting archive" -> stageInspectingArchive
         "Extracting ZIP archive" -> stageExtractingZip
         "Decompressing ilytx archive" -> stageDecompressingIlytx
+        "Reading level assets" -> stageReadingAssets
         "Parsing level" -> stageParsingLevel
         "Building chart & timeline" -> stageBuildingTimeline
         "Loading music" -> stageLoadingMusic
@@ -308,7 +322,7 @@ data class Strings(
 
                 openLevel = s("open_level", if (isZh) "打开谱面" else "Open Level"),
                 openLevelSubtitle = s("open_level_subtitle", "Supports .adofai, .zip, .ilytx"),
-                welcomeSubtitle = s("welcome_subtitle", if (isZh) "专业的谱面播放器" else "Professional Chart Player"),
+                welcomeSubtitle = s("welcome_subtitle", "Pure player"),
                 settings = s("settings", if (isZh) "设置" else "Settings"),
                 recentCharts = s("recent_charts", if (isZh) "最近打开的谱面" else "Recent Charts"),
                 recentChartsEmpty = s("recent_charts_empty", ""),
@@ -368,6 +382,7 @@ data class Strings(
                 stageInspectingArchive = s("stage_inspecting_archive", "Scanning archive"),
                 stageExtractingZip = s("stage_extracting_zip", "Extracting ZIP archive"),
                 stageDecompressingIlytx = s("stage_decompressing_ilytx", "Decompressing ilytx archive"),
+                stageReadingAssets = s("stage_reading_assets", if (isZh) "正在读取谱面资源" else "Reading level assets"),
                 stageParsingLevel = s("stage_parsing_level", "Parsing level"),
                 stageBuildingTimeline = s("stage_building_timeline", "Building chart & timeline"),
                 stageLoadingMusic = s("stage_loading_music", "Loading music"),
@@ -499,6 +514,17 @@ data class Strings(
                 checkUpdatesAvailable = { v -> XmlStringsParser.format(s("check_updates_available", "New version: %1\$s"), v) },
                 checkUpdatesOpenRelease = s("check_updates_open_release", if (isZh) "前往发布页" else "View Release"),
                 checkUpdatesFailed = { e -> XmlStringsParser.format(s("check_updates_failed", "Failed: %1\$s"), e) },
+
+                sectionPermissions = s("section_permissions", if (isZh) "应用权限" else "Permissions"),
+                permissionsSummary = s("permissions_summary", if (isZh) "管理所有文件访问与后台保活通知权限" else "Manage file access and notification permissions"),
+                permissionGranted = s("permission_granted", if (isZh) "已授权" else "Granted"),
+                permissionNotGranted = s("permission_not_granted", if (isZh) "未授权" else "Not granted"),
+                permissionRequest = s("permission_request", if (isZh) "请求权限" else "Request Permission"),
+                permissionOpenSettings = s("permission_open_settings", if (isZh) "前往设置" else "Open Settings"),
+                permissionAllFilesTitle = s("permission_all_files_title", if (isZh) "所有文件访问权限" else "All Files Access"),
+                permissionAllFilesDesc = s("permission_all_files_desc", if (isZh) "授予此权限后，可直接读取本地目录及谱面关联资源，加载谱面时无需逐次授权文件夹。" else "Grants direct access to local folders and chart companion assets without per-folder prompts."),
+                permissionNotificationsTitle = s("permission_notifications_title", if (isZh) "通知权限" else "Notification Permission"),
+                permissionNotificationsDesc = s("permission_notifications_desc", if (isZh) "用于开启后台保活通知，允许应用在后台持续加载大型谱面与播放音频。" else "Allows keep-alive notifications for reliable background chart loading and playback."),
 
                 zipDialogTitle = s("zip_dialog_title", "Choose Level in ZIP"),
                 zipDialogHint = s("zip_dialog_hint", ""),

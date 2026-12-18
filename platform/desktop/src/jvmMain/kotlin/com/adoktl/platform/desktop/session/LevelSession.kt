@@ -3,6 +3,7 @@ package com.adoktl.platform.desktop.session
 import com.adoktl.level.LevelData
 import com.adoktl.level.LevelParser
 import com.adoktl.play.HitMargin
+import com.adoktl.play.LevelLoadCoordinator
 import com.adoktl.play.LevelPlayer
 import com.adoktl.play.PlayState
 import com.adoktl.play.TimelineOverview
@@ -417,63 +418,68 @@ class LevelSession(
             player = createdPlayer
             timelineOverview = overview
 
-            val (musicFile, pitch, volume) = resolveMusic(parsed)
-            _loadState.value = LevelLoadState(
-                visible = true,
-                progress = 0.32f,
-                stage = "Loading music",
-                detail = musicFile?.name ?: "No audio"
-            )
-            audio.loadMusic(musicFile?.absolutePath, pitch, volume)
-            if (disposed) return
-            waveformPeaks = audio.extractWaveformPeaks(640)
-
-            _loadState.value = LevelLoadState(
-                visible = true,
-                progress = 0.44f,
-                stage = "Loading hitsounds"
-            )
-            audio.loadBundledHitsounds()
-            if (disposed) return
-
-            val settings = parsed.settings
-            val separate = com.adoktl.play.isEnabled(settings.separateCountdownTime, true)
-            val countdown = (settings.countdownTicks.takeIf { it > 0 } ?: 4) *
-                (60.0 / (settings.bpm.takeIf { it > 0 } ?: 100.0))
-            musicStartDelay = if (separate) countdown else 0.0
-            hitTimeOrigin = createdPlayer.chart.timeOrigin()
-            audioStartOffsetSeconds = musicStartDelay - hitTimeOrigin
-            audioDurationSeconds = audio.musicDurationSeconds()
+            val (delaySec, originSec) = LevelLoadCoordinator.computeSyncTiming(parsed, createdPlayer.chart)
+            musicStartDelay = delaySec
+            hitTimeOrigin = originSec
 
             val hitEvents = createdPlayer.hitEventsForSynthesis()
+            val neededHitTypes = LevelLoadCoordinator.collectNeededHitsoundTypes(hitEvents)
+            val (musicFile, pitch, volume) = resolveMusic(parsed)
+            val imgCount = createdPlayer.requiredImages.size
+            val txtCount = createdPlayer.requiredTexts.size
+
             _loadState.value = LevelLoadState(
                 visible = true,
-                progress = 0.50f,
+                progress = 0.34f,
                 stage = "Synthesizing hitsounds",
                 detail = "0 / ${hitEvents.size} hits"
             )
-            audio.synthesizeHitsounds(
-                hitEvents,
-                createdPlayer.chart.totalDuration() + 2.0,
-                isCancelled = { disposed }
-            ) { done, total ->
-                val frac = if (total > 0) done.toFloat() / total else 1f
-                _loadState.value = LevelLoadState(
-                    visible = true,
-                    progress = (0.50f + frac * 0.44f).coerceIn(0.50f, 0.94f),
-                    stage = "Synthesizing hitsounds",
-                    detail = "$done / $total hits"
-                )
-            }
+
+            val parallelProbe = LevelLoadCoordinator.runParallelMediaAndProbe(
+                needProbe = imgCount > 0 || txtCount > 0,
+                musicLabel = musicFile?.name ?: "No audio",
+                isCancelled = { disposed },
+                loadMusic = {
+                    if (musicFile != null) {
+                        audio.loadMusic(musicFile.absolutePath, pitch, volume)
+                        if (!disposed) {
+                            waveformPeaks = audio.extractWaveformPeaks(640)
+                        }
+                    }
+                },
+                loadAndSynthesizeHitsounds = {
+                    audio.loadBundledHitsounds(neededHitTypes)
+                    if (disposed) return@runParallelMediaAndProbe
+                    audio.synthesizeHitsounds(
+                        hitEvents,
+                        createdPlayer.chart.totalDuration() + 2.0,
+                        isCancelled = { disposed }
+                    ) { done, total ->
+                        val frac = if (total > 0) done.toFloat() / total else 1f
+                        _loadState.value = LevelLoadState(
+                            visible = true,
+                            progress = (0.36f + frac * 0.42f).coerceIn(0.36f, 0.78f),
+                            stage = "Synthesizing hitsounds",
+                            detail = "$done / $total hits"
+                        )
+                    }
+                },
+                probeTextures = {
+                    DesktopAssets.probeLevelTextures(
+                        baseDir = resolvedBaseDir,
+                        imagePaths = createdPlayer.requiredImages,
+                        texts = createdPlayer.requiredTexts
+                    )
+                }
+            )
             if (disposed) return
+
+            audioStartOffsetSeconds = musicStartDelay - hitTimeOrigin
+            audioDurationSeconds = audio.musicDurationSeconds()
             hitTrackDurationSeconds = audio.hitTrackDurationSeconds()
             audio.hitsoundEnabled = appSettings.hitsoundEnabled
             audio.configureSync(musicStartDelay, hitTimeOrigin)
 
-            if (disposed) return
-
-            val imgCount = createdPlayer.requiredImages.size
-            val txtCount = createdPlayer.requiredTexts.size
             if (imgCount > 0 || txtCount > 0) {
                 val totalRes = imgCount + txtCount
                 // Give early-mounted 1dp GL canvas a brief moment to report GL_MAX_TEXTURE_SIZE / free VRAM.
@@ -483,7 +489,7 @@ class LevelSession(
                     waitedMs += 15
                 }
                 val gpuSnap = GlDevice.lastKnownGpuMemory
-                val probe = DesktopAssets.probeLevelTextures(
+                val probe = parallelProbe ?: DesktopAssets.probeLevelTextures(
                     baseDir = resolvedBaseDir,
                     imagePaths = createdPlayer.requiredImages,
                     texts = createdPlayer.requiredTexts
@@ -1146,10 +1152,12 @@ class LevelSession(
             texturePromptChoice = TexturePromptChoice.CANCEL
             texturePromptLock.notifyAll()
         }
-        loadThread?.join(500)
+        val lt = loadThread
         loadThread = null
-        loopThread?.join(1500)
+        val rt = loopThread
         loopThread = null
+        val tempDirToClean = sessionTempDir
+        sessionTempDir = null
         val c = canvas
         if (c != null) {
             c.isVisible = false
@@ -1171,7 +1179,6 @@ class LevelSession(
                 window?.repaint()
             }
         }
-        audio.dispose()
         device?.dispose()
         device = null
         glCaps = null
@@ -1187,10 +1194,15 @@ class LevelSession(
         level = null
         canvas = null
         started = false
-        sessionTempDir?.let { dir ->
-            try { dir.deleteRecursively() } catch (_: Throwable) {}
+        Thread({
+            try { lt?.join(500) } catch (_: InterruptedException) {}
+            try { rt?.join(1500) } catch (_: InterruptedException) {}
+            try { audio.dispose() } catch (_: Throwable) {}
+            try { tempDirToClean?.deleteRecursively() } catch (_: Throwable) {}
+        }, "ADOKTL-Dispose").apply {
+            isDaemon = true
+            start()
         }
-        sessionTempDir = null
     }
 
     private fun resolveMusic(parsed: LevelData): Triple<File?, Double, Double> {

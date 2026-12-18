@@ -67,11 +67,11 @@ data class AppVersionInfo(
             if (m == null) {
                 val ch = if (isPrereleaseHint == true) ReleaseChannel.BETA else ReleaseChannel.STABLE
                 return AppVersionInfo(
-                    coreVersion = cleaned.ifBlank { "0.1.0" },
+                    coreVersion = cleaned.ifBlank { "0.1.1" },
                     channel = ch,
                     preNumber = null,
-                    displayVersion = cleaned.ifBlank { "0.1.0" },
-                    rawTag = trimmed.ifBlank { "0.1.0" },
+                    displayVersion = cleaned.ifBlank { "0.1.1" },
+                    rawTag = trimmed.ifBlank { "0.1.1" },
                     variant = variant
                 )
             }

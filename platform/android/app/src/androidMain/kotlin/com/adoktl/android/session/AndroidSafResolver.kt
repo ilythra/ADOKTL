@@ -6,29 +6,38 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import com.adoktl.level.LevelData
-import com.adoktl.level.LevelParser
 import com.adoktl.play.LevelPlayer
 import com.adoktl.util.DebugLog
 import java.io.File
-import java.io.FileOutputStream
 
 /**
- * Resolves sibling audio/image assets for Android `content://` and `file://` URIs
- * under Scoped Storage, reusing persisted SAF tree permissions whenever available
- * and staging referenced files into a session temporary directory.
+ * Resolves Android `content://` and `file://` URIs directly on disk whenever possible
+ * (e.g. with All Files Access or legacy storage), or directly via SAF document URIs
+ * without copying chart files or assets into app cache directories.
  */
 object AndroidSafResolver {
 
     private const val SAF_REF_PREFIX = "saf-tree::"
     private const val SAF_DOC_DELIM = "::doc::"
     private const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
+    private const val DOWNLOADS_AUTHORITY = "com.android.providers.downloads.documents"
 
     private val AUDIO_EXTS = setOf("ogg", "wav", "mp3", "m4a", "flac")
+    private val EXTERNAL_ASSET_HINT_REGEX = Regex(
+        """"(?:songFilename|bgImage|trackTexture|decorationImage)"\s*:\s*"([^"]+)""""
+    )
 
     data class SafFolderRef(
         val treeUri: Uri,
         val dirDocId: String
+    )
+
+    data class ResolvedSafAssets(
+        val audioUri: Uri?,
+        val audioName: String?,
+        val imageUris: Map<String, Uri>
     )
 
     sealed class OpenDocResolution {
@@ -38,11 +47,16 @@ object AndroidSafResolver {
             val baseDir: String?
         ) : OpenDocResolution()
 
-        data class NeedsFolderPermission(
-            val copiedFile: File,
+        data class DirectUri(
+            val uri: Uri,
             val displayName: String,
-            val initialFolderUri: Uri?,
-            val documentUri: Uri
+            val baseDir: String?
+        ) : OpenDocResolution()
+
+        data class NeedsFolderPermission(
+            val documentUri: Uri,
+            val displayName: String,
+            val initialFolderUri: Uri?
         ) : OpenDocResolution()
     }
 
@@ -75,62 +89,104 @@ object AndroidSafResolver {
     }
 
     /**
-     * Resolves an opened `.adofai` document [uri] (via OpenDocument or VIEW Intent).
-     * Returns direct filesystem / persisted SAF folder access if available, or flags
-     * [OpenDocResolution.NeedsFolderPermission] when external chart assets require folder access.
+     * Attempts to resolve a [Uri] directly to a readable [File] on local storage.
+     * Works with All Files Access (`MANAGE_EXTERNAL_STORAGE`), legacy storage, `file://`,
+     * and raw ExternalStorage / Downloads document URIs without copying anything.
      */
-    fun prepareOpenedAdofai(
-        context: Context,
-        uri: Uri,
-        copiedFile: File,
-        displayName: String
-    ): OpenDocResolution {
-        // 1. file:// URI directly readable from disk
+    fun resolveDirectFile(context: Context, uri: Uri): File? {
         if (uri.scheme.equals("file", ignoreCase = true)) {
             uri.path?.let { path ->
                 val f = File(path)
-                if (f.isFile && f.canRead()) {
-                    return OpenDocResolution.DirectFile(
-                        file = f,
-                        displayName = displayName,
-                        baseDir = f.parentFile?.absolutePath
-                    )
+                if (f.isFile && f.canRead()) return f
+            }
+        }
+
+        if (uri.authority == EXTERNAL_STORAGE_AUTHORITY) {
+            val docId = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull()
+            if (docId != null) {
+                val colon = docId.indexOf(':')
+                if (colon > 0) {
+                    val root = docId.substring(0, colon)
+                    val rel = docId.substring(colon + 1)
+                    val candidate = when {
+                        root.equals("raw", ignoreCase = true) -> File(rel)
+                        root.equals("primary", ignoreCase = true) -> {
+                            @Suppress("DEPRECATION")
+                            File(Environment.getExternalStorageDirectory(), rel)
+                        }
+                        else -> File("/storage/$root/$rel")
+                    }
+                    if (candidate.isFile && candidate.canRead()) return candidate
                 }
             }
         }
 
-        // 2. Direct filesystem check when legacy / app-scoped storage is readable
-        resolveDirectExternalParentDir(uri)?.let { dir ->
+        if (uri.authority == DOWNLOADS_AUTHORITY) {
+            val docId = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull()
+            if (docId != null && docId.startsWith("raw:", ignoreCase = true)) {
+                val candidate = File(docId.substring(4))
+                if (candidate.isFile && candidate.canRead()) return candidate
+            }
+        }
+
+        // Generic MediaStore / content provider _data column lookup
+        if (uri.scheme.equals("content", ignoreCase = true)) {
+            val dataPath = runCatching {
+                @Suppress("DEPRECATION")
+                val col = MediaStore.MediaColumns.DATA
+                context.contentResolver.query(uri, arrayOf(col), null, null, null)?.use { c ->
+                    val idx = c.getColumnIndex(col)
+                    if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
+                }
+            }.getOrNull()
+            if (!dataPath.isNullOrBlank()) {
+                val candidate = File(dataPath)
+                if (candidate.isFile && candidate.canRead()) return candidate
+            }
+        }
+        return null
+    }
+
+    /**
+     * Resolves an opened `.adofai` document [uri] (via OpenDocument or VIEW Intent) directly
+     * without copying it into app cache directories.
+     */
+    fun prepareOpenedAdofai(
+        context: Context,
+        uri: Uri,
+        displayName: String
+    ): OpenDocResolution {
+        // 1. Direct filesystem path readable on disk (All Files Access / legacy / file://)
+        resolveDirectFile(context, uri)?.let { directFile ->
             return OpenDocResolution.DirectFile(
-                file = copiedFile,
+                file = directFile,
                 displayName = displayName,
-                baseDir = dir.absolutePath
+                baseDir = directFile.parentFile?.absolutePath
             )
         }
 
-        // 3. Reuse an already-persisted SAF tree permission covering this chart's folder
+        // 2. Reuse an already-persisted SAF tree permission covering this chart's folder
         findCoveringTreeRef(context, uri, displayName)?.let { safRef ->
-            return OpenDocResolution.DirectFile(
-                file = copiedFile,
+            return OpenDocResolution.DirectUri(
+                uri = uri,
                 displayName = displayName,
                 baseDir = encodeSafRef(safRef.treeUri, safRef.dirDocId)
             )
         }
 
-        // 4. Only prompt for folder permission if the chart actually references external audio/images
-        if (chartNeedsExternalAssets(copiedFile)) {
+        // 3. Fast check without double-parsing: prompt for folder access only if chart references assets
+        if (uriChartNeedsExternalAssets(context, uri)) {
             return OpenDocResolution.NeedsFolderPermission(
-                copiedFile = copiedFile,
+                documentUri = uri,
                 displayName = displayName,
-                initialFolderUri = buildInitialFolderUri(uri),
-                documentUri = uri
+                initialFolderUri = buildInitialFolderUri(uri)
             )
         }
 
-        return OpenDocResolution.DirectFile(
-            file = copiedFile,
+        return OpenDocResolution.DirectUri(
+            uri = uri,
             displayName = displayName,
-            baseDir = copiedFile.parentFile?.absolutePath
+            baseDir = null
         )
     }
 
@@ -161,7 +217,6 @@ object AndroidSafResolver {
             }
         }
 
-        // Fallback: search the granted tree (up to 3 levels) for a folder containing displayName
         val foundParentId = findParentDocIdByFileName(context, treeUri, treeRootId, displayName, maxDepth = 3)
         return encodeSafRef(treeUri, foundParentId ?: treeRootId)
     }
@@ -186,21 +241,49 @@ object AndroidSafResolver {
     }
 
     /**
-     * Stages audio and required decoration/background/track images referenced by [level] & [player]
-     * from the SAF folder described by [safRef] into [stagingDir].
-     * Returns the staged audio [File] if found.
+     * Resolves SAF document URIs for audio and required images directly without copying
+     * them into any cache/staging directory.
      */
-    fun stageNeededAssets(
+    fun resolveNeededSafAssets(
         context: Context,
         safRef: SafFolderRef,
         level: LevelData,
         player: LevelPlayer,
-        stagingDir: File,
-        isCancelled: () -> Boolean = { false },
-        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
-    ): File? {
+        isCancelled: () -> Boolean = { false }
+    ): ResolvedSafAssets {
         val dirCache = HashMap<String, List<DocChild>>()
         val rootChildren = listChildrenCached(context, safRef.treeUri, safRef.dirDocId, dirCache)
+
+        var audioUri: Uri? = null
+        var audioName: String? = null
+        val songName = level.settings.songFilename.trim()
+        if (songName.isNotBlank()) {
+            resolveRelativeDoc(context, safRef.treeUri, safRef.dirDocId, songName, dirCache)?.let { child ->
+                audioUri = DocumentsContract.buildDocumentUriUsingTree(safRef.treeUri, child.docId)
+                audioName = child.name
+            }
+        }
+        if (audioUri == null) {
+            val stem = level.settings.song.trim()
+            if (stem.isNotBlank()) {
+                val match = rootChildren.firstOrNull { c ->
+                    !c.isDir && AUDIO_EXTS.any { ext -> c.name.equals("$stem.$ext", ignoreCase = true) }
+                }
+                if (match != null) {
+                    audioUri = DocumentsContract.buildDocumentUriUsingTree(safRef.treeUri, match.docId)
+                    audioName = match.name
+                }
+            }
+        }
+        if (audioUri == null) {
+            val fallback = rootChildren.firstOrNull { c ->
+                !c.isDir && c.name.substringAfterLast('.', "").lowercase() in AUDIO_EXTS
+            }
+            if (fallback != null) {
+                audioUri = DocumentsContract.buildDocumentUriUsingTree(safRef.treeUri, fallback.docId)
+                audioName = fallback.name
+            }
+        }
 
         val neededRelImages = LinkedHashSet<String>()
         for (p in player.requiredImages) {
@@ -209,68 +292,22 @@ object AndroidSafResolver {
         if (level.settings.trackTexture.isNotBlank()) neededRelImages.add(level.settings.trackTexture)
         if (level.settings.bgImage.isNotBlank()) neededRelImages.add(level.settings.bgImage)
 
-        // Locate audio document
-        var audioDoc: Pair<String, Uri>? = null
-        val songName = level.settings.songFilename.trim()
-        if (songName.isNotBlank()) {
-            resolveRelativeDoc(context, safRef.treeUri, safRef.dirDocId, songName, dirCache)?.let { child ->
-                audioDoc = child.name to DocumentsContract.buildDocumentUriUsingTree(safRef.treeUri, child.docId)
-            }
-        }
-        if (audioDoc == null) {
-            val stem = level.settings.song.trim()
-            if (stem.isNotBlank()) {
-                val match = rootChildren.firstOrNull { c ->
-                    !c.isDir && AUDIO_EXTS.any { ext -> c.name.equals("$stem.$ext", ignoreCase = true) }
-                }
-                if (match != null) {
-                    audioDoc = match.name to DocumentsContract.buildDocumentUriUsingTree(safRef.treeUri, match.docId)
-                }
-            }
-        }
-        if (audioDoc == null) {
-            val fallback = rootChildren.firstOrNull { c ->
-                !c.isDir && c.name.substringAfterLast('.', "").lowercase() in AUDIO_EXTS
-            }
-            if (fallback != null) {
-                audioDoc = fallback.name to DocumentsContract.buildDocumentUriUsingTree(safRef.treeUri, fallback.docId)
-            }
-        }
-
-        val totalSteps = (if (audioDoc != null) 1 else 0) + neededRelImages.size
-        var doneSteps = 0
-
-        var stagedAudioFile: File? = null
-        if (audioDoc != null && !isCancelled()) {
-            val (name, docUri) = audioDoc!!
-            val safeName = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
-            val dest = File(stagingDir, safeName)
-            if (copyDocumentToFile(context, docUri, dest)) {
-                stagedAudioFile = dest
-            }
-            doneSteps++
-            onProgress(doneSteps, totalSteps.coerceAtLeast(1))
-        }
-
+        val imageUris = LinkedHashMap<String, Uri>(neededRelImages.size * 2)
         for (rawImg in neededRelImages) {
             if (isCancelled()) break
             val child = resolveRelativeDoc(context, safRef.treeUri, safRef.dirDocId, rawImg, dirCache)
             if (child != null) {
-                val normRel = normalizeSafeRelPath(rawImg)
-                if (normRel.isNotEmpty()) {
-                    val dest = File(stagingDir, normRel)
-                    dest.parentFile?.mkdirs()
-                    if (!dest.exists()) {
-                        val docUri = DocumentsContract.buildDocumentUriUsingTree(safRef.treeUri, child.docId)
-                        copyDocumentToFile(context, docUri, dest)
-                    }
-                }
+                val docUri = DocumentsContract.buildDocumentUriUsingTree(safRef.treeUri, child.docId)
+                imageUris[rawImg] = docUri
+                imageUris[rawImg.replace('\\', '/').trim().removePrefix("./")] = docUri
             }
-            doneSteps++
-            onProgress(doneSteps, totalSteps.coerceAtLeast(1))
         }
 
-        return stagedAudioFile
+        return ResolvedSafAssets(
+            audioUri = audioUri,
+            audioName = audioName,
+            imageUris = imageUris
+        )
     }
 
     private data class DocChild(
@@ -306,12 +343,6 @@ object AndroidSafResolver {
             ?: children.firstOrNull { !it.isDir && it.name.equals(leaf, ignoreCase = true) }
     }
 
-    private fun normalizeSafeRelPath(rawPath: String): String =
-        rawPath.replace('\\', '/').trim().removePrefix("./")
-            .split('/')
-            .filter { it.isNotEmpty() && it != "." && it != ".." }
-            .joinToString("/")
-
     private fun listChildrenCached(
         context: Context,
         treeUri: Uri,
@@ -346,35 +377,6 @@ object AndroidSafResolver {
         return result
     }
 
-    private fun copyDocumentToFile(context: Context, docUri: Uri, dest: File): Boolean = try {
-        context.contentResolver.openInputStream(docUri)?.use { input ->
-            FileOutputStream(dest).use { output -> input.copyTo(output, 64 * 1024) }
-        } != null && dest.exists()
-    } catch (t: Throwable) {
-        DebugLog.log("SAF copy failed for ${dest.name}: ${t.message}")
-        false
-    }
-
-    private fun resolveDirectExternalParentDir(uri: Uri): File? {
-        if (uri.authority != EXTERNAL_STORAGE_AUTHORITY) return null
-        val docId = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull() ?: return null
-        val colon = docId.indexOf(':')
-        if (colon <= 0) return null
-        val root = docId.substring(0, colon)
-        val rel = docId.substring(colon + 1)
-        val file = when (root) {
-            "raw" -> File(rel)
-            "primary" -> {
-                @Suppress("DEPRECATION")
-                val base = Environment.getExternalStorageDirectory()
-                File(base, rel)
-            }
-            else -> return null
-        }
-        val parent = file.parentFile ?: return null
-        return if (parent.isDirectory && parent.canRead() && file.canRead()) parent else null
-    }
-
     private fun findCoveringTreeRef(context: Context, docUri: Uri, displayName: String): SafFolderRef? {
         val perms = try {
             context.contentResolver.persistedUriPermissions
@@ -399,7 +401,6 @@ object AndroidSafResolver {
             }
         }
 
-        // Secondary search inside persisted trees when URI wasn't from ExternalStorageProvider
         for (perm in perms) {
             if (!perm.isReadPermission) continue
             val treeUri = perm.uri
@@ -470,19 +471,22 @@ object AndroidSafResolver {
             pRel.startsWith("$tRel/", ignoreCase = true)
     }
 
-    private fun chartNeedsExternalAssets(file: File): Boolean {
+    private fun uriChartNeedsExternalAssets(context: Context, uri: Uri): Boolean {
         return try {
-            val raw = file.readText()
-            val parsed = LevelParser.parse(raw)
-            parsed.settings.songFilename.isNotBlank() ||
-                parsed.settings.bgImage.isNotBlank() ||
-                parsed.settings.trackTexture.isNotBlank() ||
-                parsed.decorations.any { it.getString("decorationImage").isNotBlank() } ||
-                parsed.actions.any { a ->
-                    a.getString("bgImage").isNotBlank() ||
-                        a.getString("decorationImage").isNotBlank() ||
-                        a.getString("trackTexture").isNotBlank()
+            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { reader ->
+                val buf = CharArray(8192)
+                var tail = ""
+                while (true) {
+                    val n = reader.read(buf)
+                    if (n <= 0) break
+                    val chunk = tail + String(buf, 0, n)
+                    for (m in EXTERNAL_ASSET_HINT_REGEX.findAll(chunk)) {
+                        if (m.groupValues[1].isNotBlank()) return true
+                    }
+                    tail = if (chunk.length > 256) chunk.substring(chunk.length - 256) else chunk
                 }
+                false
+            } ?: false
         } catch (_: Throwable) {
             false
         }

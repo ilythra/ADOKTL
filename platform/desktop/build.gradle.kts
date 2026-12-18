@@ -15,6 +15,30 @@ val variantInput = (project.findProperty("adoktl.variant") as String?)
 val parsedVersion = AdoktlPackaging.parseVersion(rawVersionInput, variantInput)
 val isFullVariant = parsedVersion.variant == "full"
 
+val hostUberTarget = run {
+    val os = System.getProperty("os.name").lowercase()
+    val arch = System.getProperty("os.arch").lowercase()
+    when {
+        os.contains("win") -> "windows-x64"
+        os.contains("mac") || os.contains("darwin") ->
+            if (arch.contains("aarch64") || arch.contains("arm64")) "macos-arm64" else "macos-x64"
+        else -> "linux-x64"
+    }
+}
+
+val uberTarget = ((project.findProperty("adoktl.target") as String?)
+    ?: System.getenv("ADOKTL_TARGET")
+    ?: hostUberTarget).lowercase()
+
+val expectedLwjglNativeTag: String? = when (uberTarget) {
+    "windows-x64" -> "windows"
+    "linux-x64" -> "linux"
+    "macos-x64" -> "macos"
+    "macos-arm64" -> "macos-arm64"
+    "all" -> null
+    else -> throw GradleException("Unsupported adoktl.target='$uberTarget'. Expected one of: windows-x64, linux-x64, macos-x64, macos-arm64, all")
+}
+
 val bundledResourcePackDir = layout.buildDirectory.dir("generated/adoktlBundledPack")
 
 val syncDesktopBundledResources by tasks.registering(Sync::class) {
@@ -116,10 +140,18 @@ kotlin {
 }
 
 dependencies {
-    uberJarRuntime("org.jetbrains.skiko:skiko-awt-runtime-windows-x64:0.8.18")
-    uberJarRuntime("org.jetbrains.skiko:skiko-awt-runtime-linux-x64:0.8.18")
-    uberJarRuntime("org.jetbrains.skiko:skiko-awt-runtime-macos-x64:0.8.18")
-    uberJarRuntime("org.jetbrains.skiko:skiko-awt-runtime-macos-arm64:0.8.18")
+    when (uberTarget) {
+        "windows-x64" -> uberJarRuntime("org.jetbrains.skiko:skiko-awt-runtime-windows-x64:0.8.18")
+        "linux-x64" -> uberJarRuntime("org.jetbrains.skiko:skiko-awt-runtime-linux-x64:0.8.18")
+        "macos-x64" -> uberJarRuntime("org.jetbrains.skiko:skiko-awt-runtime-macos-x64:0.8.18")
+        "macos-arm64" -> uberJarRuntime("org.jetbrains.skiko:skiko-awt-runtime-macos-arm64:0.8.18")
+        else -> {
+            uberJarRuntime("org.jetbrains.skiko:skiko-awt-runtime-windows-x64:0.8.18")
+            uberJarRuntime("org.jetbrains.skiko:skiko-awt-runtime-linux-x64:0.8.18")
+            uberJarRuntime("org.jetbrains.skiko:skiko-awt-runtime-macos-x64:0.8.18")
+            uberJarRuntime("org.jetbrains.skiko:skiko-awt-runtime-macos-arm64:0.8.18")
+        }
+    }
 }
 
 compose.desktop {
@@ -148,7 +180,7 @@ compose.desktop {
 
             packageName = "ADOKTL"
             packageVersion = nativePkgVersion
-            description = "Pure ADOFAI Chart Player"
+            description = "Pure player"
             vendor = "ADOKTL"
 
             linux {
@@ -180,11 +212,14 @@ compose.desktop {
     }
 }
 
+val lwjglNativeRegex = Regex("""-natives-(windows|linux|macos-arm64|macos)(?:[-.]|$)""")
+
 val packageUberJar by tasks.registering(Jar::class) {
     group = "distribution"
-    description = "Packages a cross-platform fat JAR (base or full depending on adoktl.variant)."
-    dependsOn("jvmJar")
-    archiveBaseName.set("adoktl-jvm-all-${parsedVersion.variant}")
+    description = "Packages a ProGuard-shrunk platform-specific fat JAR (target=$uberTarget, variant=${parsedVersion.variant})."
+    val proguardTask = tasks.named("proguardReleaseJars")
+    dependsOn(proguardTask)
+    archiveBaseName.set("adoktl-jvm-${uberTarget}-${parsedVersion.variant}")
     archiveVersion.set("")
     archiveClassifier.set("")
     destinationDirectory.set(layout.buildDirectory.dir("uberJars"))
@@ -192,12 +227,22 @@ val packageUberJar by tasks.registering(Jar::class) {
     manifest {
         attributes("Main-Class" to "com.adoktl.platform.desktop.LauncherKt")
     }
-    val jvmJarTask = tasks.named<Jar>("jvmJar")
-    from(jvmJarTask.map { zipTree(it.archiveFile.get().asFile) })
-    from(configurations.named("jvmRuntimeClasspath").map { cfg ->
-        cfg.map { f -> if (f.isDirectory) f else zipTree(f) }
+    val proguardDir = layout.buildDirectory.dir("compose/tmp/main-release/proguard")
+    from(proguardDir.map { dir ->
+        val files = dir.asFile.listFiles()?.filter { it.isFile && it.extension == "jar" } ?: emptyList()
+        files.filter { f ->
+            if (f.name.startsWith("skiko-awt-runtime-")) return@filter false
+            val targetTag = expectedLwjglNativeTag
+            if (targetTag != null) {
+                val match = lwjglNativeRegex.find(f.name)
+                if (match != null && match.groupValues[1] != targetTag) {
+                    return@filter false
+                }
+            }
+            true
+        }.map { zipTree(it) }
     }) {
-        exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA", "META-INF/MANIFEST.MF", "module-info.class")
+        exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA", "META-INF/MANIFEST.MF", "module-info.class", "META-INF/versions/*/module-info.class")
     }
     from(uberJarRuntime.elements.map { elems ->
         elems.map { elem ->
@@ -205,35 +250,40 @@ val packageUberJar by tasks.registering(Jar::class) {
             if (f.isDirectory) f else zipTree(f)
         }
     }) {
-        exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA", "META-INF/MANIFEST.MF", "module-info.class")
+        exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA", "META-INF/MANIFEST.MF", "module-info.class", "META-INF/versions/*/module-info.class")
     }
 }
 
 val packageLaunchScripts by tasks.registering {
     group = "distribution"
-    description = "Generates self-contained .ps1 and .sh launchers embedding the Uber JAR."
+    description = "Generates self-contained .ps1 (Windows) and .sh (Linux/macOS full-only) launchers embedding the Uber JAR."
     dependsOn(packageUberJar)
     val jarOut = packageUberJar.flatMap { it.archiveFile }
     val outDir = layout.buildDirectory.dir("launchScripts")
     inputs.file(jarOut)
     inputs.property("rawTag", parsedVersion.rawTag)
     inputs.property("variant", parsedVersion.variant)
+    inputs.property("target", uberTarget)
     outputs.dir(outDir)
     doLast {
         val jar = jarOut.get().asFile
         val dir = outDir.get().asFile
-        AdoktlPackaging.writeSelfExtractingPs1(
-            jarFile = jar,
-            outPs1 = File(dir, "adoktl-jvm-all-${parsedVersion.variant}.ps1"),
-            versionTag = parsedVersion.rawTag,
-            variant = parsedVersion.variant
-        )
-        AdoktlPackaging.writeSelfExtractingSh(
-            jarFile = jar,
-            outSh = File(dir, "adoktl-jvm-all-${parsedVersion.variant}.sh"),
-            versionTag = parsedVersion.rawTag,
-            variant = parsedVersion.variant
-        )
+        if (uberTarget == "windows-x64" || uberTarget == "all") {
+            AdoktlPackaging.writeSelfExtractingPs1(
+                jarFile = jar,
+                outPs1 = File(dir, "adoktl-jvm-${uberTarget}-${parsedVersion.variant}.ps1"),
+                versionTag = parsedVersion.rawTag,
+                variant = parsedVersion.variant
+            )
+        }
+        if (uberTarget != "windows-x64" && isFullVariant) {
+            AdoktlPackaging.writeSelfExtractingSh(
+                jarFile = jar,
+                outSh = File(dir, "adoktl-jvm-${uberTarget}-full.sh"),
+                versionTag = parsedVersion.rawTag,
+                variant = parsedVersion.variant
+            )
+        }
     }
 }
 

@@ -180,20 +180,46 @@ object DesktopAssets {
     ): TextureProbeResult {
         val rootDir = baseDir?.takeIf { it.isNotBlank() }?.let { File(it) }
         val dirCache = ConcurrentHashMap<File, Map<String, File>>()
+        val probed = arrayOfNulls<TextureProbeItem>(imagePaths.size)
+        val probeOne: (Int) -> Unit = { idx ->
+            val dims = probeImageDimensions(rootDir, imagePaths[idx], dirCache)
+            if (dims != null) {
+                probed[idx] = TextureProbeItem(dims.first, dims.second)
+            }
+        }
+
+        if (imagePaths.size >= 8) {
+            val workers = Runtime.getRuntime().availableProcessors().coerceIn(2, 6).coerceAtMost(imagePaths.size)
+            val cursor = AtomicInteger(0)
+            val threads = Array(workers) { w ->
+                Thread({
+                    while (true) {
+                        val idx = cursor.getAndIncrement()
+                        if (idx >= imagePaths.size) break
+                        probeOne(idx)
+                    }
+                }, "ADOKTL-TexProbe-$w").apply { isDaemon = true; start() }
+            }
+            for (t in threads) {
+                try { t.join() } catch (_: InterruptedException) { break }
+            }
+        } else {
+            for (i in imagePaths.indices) probeOne(i)
+        }
+
         val items = ArrayList<TextureProbeItem>(imagePaths.size)
         var totalBytes = 0L
         var maxSingle = 0L
         var maxW = 0
         var maxH = 0
-        for (path in imagePaths) {
-            val dims = probeImageDimensions(rootDir, path, dirCache) ?: continue
-            val item = TextureProbeItem(dims.first, dims.second)
+        for (item in probed) {
+            if (item == null) continue
             items.add(item)
             val b = item.rawBytes
             totalBytes += b
             if (b > maxSingle) maxSingle = b
-            if (dims.first > maxW) maxW = dims.first
-            if (dims.second > maxH) maxH = dims.second
+            if (item.width > maxW) maxW = item.width
+            if (item.height > maxH) maxH = item.height
         }
         val textEstBytes = texts.size.toLong() * 512L * 1024L
         totalBytes += textEstBytes
@@ -314,9 +340,14 @@ object DesktopAssets {
 
         STBImage.stbi_set_flip_vertically_on_load(true)
 
-        // Decode huge-texture charts sequentially so multiple multi-hundred-MB native buffers don't peak together.
-        val limitWorkers = estimatedRawBytes >= sequentialThresholdBytes || maxTextureEdge > 0
-        val workerCount = if (limitWorkers) 1 else Runtime.getRuntime().availableProcessors().coerceIn(2, 8).coerceAtMost(total)
+        // Decode huge uncompressed charts with capped concurrency so native buffers stay bounded,
+        // while keeping multithreaded decoding enabled (including when compressing oversized textures).
+        val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
+        val workerCount = if (estimatedRawBytes >= sequentialThresholdBytes && maxTextureEdge <= 0) {
+            2.coerceAtMost(total)
+        } else {
+            cores.coerceIn(2, 8).coerceAtMost(total)
+        }
         val worker = {
             while (!isCancelled()) {
                 val idx = nextTask.getAndIncrement()

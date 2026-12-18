@@ -29,7 +29,6 @@ kotlin {
                 implementation(project(":render"))
                 implementation(libs.kotlin.coroutines.core)
                 implementation(libs.compose.material3)
-                implementation(libs.compose.material.icons)
                 implementation(libs.compose.ui)
                 implementation(libs.compose.foundation)
             }
@@ -55,6 +54,7 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask<*>>().con
 tasks.withType<Test>().configureEach {
     systemProperty("adoktl.testAssetsDir", rootProject.file("shared-assets").absolutePath)
     systemProperty("adoktl.testI18nDir", rootProject.file("shared-i18n/full").absolutePath)
+    systemProperty("adoktl.resourceRoot", layout.buildDirectory.dir("testResourceRoot").get().asFile.absolutePath)
 }
 
 android {

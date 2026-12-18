@@ -2,7 +2,7 @@
 <resources>
     <!-- Welcome & Workspace -->
     <string name="open_level">Open Level</string>
-    <string name="welcome_subtitle">Professional Chart Player</string>
+    <string name="welcome_subtitle">Pure player</string>
     <string name="recent_charts">Recent Charts</string>
     <string name="recent_charts_empty">No recent charts yet. Open an .adofai, .zip, or .ilytx file to start.</string>
     <string name="open_level_subtitle">Supports .adofai, .zip archives, and .ilytx packages</string>
@@ -65,6 +65,7 @@
     <string name="stage_inspecting_archive">Scanning archive</string>
     <string name="stage_extracting_zip">Extracting ZIP archive</string>
     <string name="stage_decompressing_ilytx">Decompressing ilytx archive</string>
+    <string name="stage_reading_assets">Reading level assets</string>
     <string name="stage_parsing_level">Parsing level</string>
     <string name="stage_building_timeline">Building chart &amp; timeline</string>
     <string name="stage_loading_music">Loading music</string>
@@ -179,6 +180,18 @@
     <string name="check_updates_available">New version available: %1$s</string>
     <string name="check_updates_open_release">View Release</string>
     <string name="check_updates_failed">Update check failed: %1$s</string>
+
+    <!-- Android Permissions -->
+    <string name="section_permissions">Permissions</string>
+    <string name="permissions_summary">Manage file access and background notification permissions</string>
+    <string name="permission_granted">Granted</string>
+    <string name="permission_not_granted">Not granted</string>
+    <string name="permission_request">Request Permission</string>
+    <string name="permission_open_settings">Open Settings</string>
+    <string name="permission_all_files_title">All Files Access</string>
+    <string name="permission_all_files_desc">Grants direct access to local folders and chart companion assets, eliminating repeated per-folder authorization prompts.</string>
+    <string name="permission_notifications_title">Notification Permission</string>
+    <string name="permission_notifications_desc">Allows keep-alive notifications so background chart loading and audio playback can run reliably without interruption.</string>
 
     <!-- Zip Level Chooser & Import Error -->
     <string name="zip_dialog_title">Choose Level in ZIP</string>

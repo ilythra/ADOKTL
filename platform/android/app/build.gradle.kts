@@ -56,7 +56,6 @@ kotlin {
                 implementation(libs.androidx.core.ktx)
                 implementation(libs.kotlin.coroutines.android)
                 implementation(libs.compose.material3)
-                implementation(libs.compose.material.icons)
                 implementation(libs.compose.ui)
                 implementation(libs.compose.foundation)
                 implementation(libs.tukaani.xz)
@@ -128,7 +127,12 @@ android {
 
     buildTypes {
         getByName("release") {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }

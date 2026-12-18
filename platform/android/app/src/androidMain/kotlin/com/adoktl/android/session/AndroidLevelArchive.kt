@@ -18,6 +18,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.util.zip.ZipInputStream
 
 /**
  * Android importer for SAF content URIs, `.adofai`, `.zip` (multi-chart selection),
@@ -27,6 +28,8 @@ object AndroidLevelArchive {
 
     private val AUDIO_EXTS = listOf(".ogg", ".wav", ".mp3", ".m4a", ".flac")
     private val IMAGE_EXTS = setOf(".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
+
+    enum class InputKind { ADOFAI, ZIP, ILYTX }
 
     data class CopiedInputFile(
         val file: File,
@@ -39,7 +42,7 @@ object AndroidLevelArchive {
         val allFileNames: List<String>,
         val normalizedToRawName: Map<String, String>,
         val tempDir: File,
-        private val zipHandle: CompatZipHandle
+        val zipHandle: CompatZipHandle
     ) : AutoCloseable {
         override fun close() {
             zipHandle.close()
@@ -55,6 +58,75 @@ object AndroidLevelArchive {
     fun isZipFile(file: File): Boolean = file.extension.equals("zip", ignoreCase = true)
 
     fun isIlytxFile(file: File): Boolean = file.extension.equals("ilytx", ignoreCase = true)
+
+    fun isUriString(pathOrUri: String?): Boolean =
+        !pathOrUri.isNullOrBlank() && (pathOrUri.startsWith("content://") || pathOrUri.startsWith("file://"))
+
+    fun detectKind(context: Context, uri: Uri, displayName: String): InputKind {
+        val ext = displayName.substringAfterLast('.', "").lowercase()
+        when (ext) {
+            "zip" -> return InputKind.ZIP
+            "ilytx" -> return InputKind.ILYTX
+            "adofai" -> return InputKind.ADOFAI
+        }
+        val magic = ByteArray(6)
+        val n = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { it.read(magic) } ?: 0
+        }.getOrDefault(0)
+        if (n >= 2 && magic[0] == 0x50.toByte() && magic[1] == 0x4B.toByte()) return InputKind.ZIP
+        if (n >= 3 && magic[0] == 0xFD.toByte() && magic[1] == 0x37.toByte() && magic[2] == 0x7A.toByte()) return InputKind.ILYTX
+        return InputKind.ADOFAI
+    }
+
+    fun isZipPathOrUri(context: Context, pathOrUri: String): Boolean {
+        if (pathOrUri.startsWith("content://")) {
+            val uri = Uri.parse(pathOrUri)
+            return detectKind(context, uri, queryDisplayName(context, uri)) == InputKind.ZIP
+        }
+        if (pathOrUri.startsWith("file://")) {
+            val path = Uri.parse(pathOrUri).path ?: return false
+            return File(path).extension.equals("zip", ignoreCase = true)
+        }
+        return File(pathOrUri).extension.equals("zip", ignoreCase = true)
+    }
+
+    fun isIlytxPathOrUri(context: Context, pathOrUri: String): Boolean {
+        if (pathOrUri.startsWith("content://")) {
+            val uri = Uri.parse(pathOrUri)
+            return detectKind(context, uri, queryDisplayName(context, uri)) == InputKind.ILYTX
+        }
+        if (pathOrUri.startsWith("file://")) {
+            val path = Uri.parse(pathOrUri).path ?: return false
+            return File(path).extension.equals("ilytx", ignoreCase = true)
+        }
+        return File(pathOrUri).extension.equals("ilytx", ignoreCase = true)
+    }
+
+    fun readTextFromPathOrUri(context: Context, pathOrUri: String): String {
+        if (pathOrUri.startsWith("content://")) {
+            val uri = Uri.parse(pathOrUri)
+            return context.contentResolver.openInputStream(uri)?.use {
+                it.readBytes().toString(Charsets.UTF_8)
+            } ?: throw IllegalStateException("Unable to read URI: $pathOrUri")
+        }
+        val f = if (pathOrUri.startsWith("file://")) File(Uri.parse(pathOrUri).path ?: pathOrUri) else File(pathOrUri)
+        return f.readText(Charsets.UTF_8)
+    }
+
+    fun querySourceSizeBytes(context: Context, pathOrUri: String): Long {
+        if (pathOrUri.startsWith("content://")) {
+            val uri = Uri.parse(pathOrUri)
+            AndroidSafResolver.resolveDirectFile(context, uri)?.let { return it.length() }
+            return runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    val idx = c.getColumnIndex(OpenableColumns.SIZE)
+                    if (idx >= 0 && c.moveToFirst()) c.getLong(idx) else 0L
+                } ?: 0L
+            }.getOrDefault(0L)
+        }
+        val f = if (pathOrUri.startsWith("file://")) File(Uri.parse(pathOrUri).path ?: pathOrUri) else File(pathOrUri)
+        return if (f.isFile) f.length() else 0L
+    }
 
     fun queryDisplayName(context: Context, uri: Uri): String {
         if (uri.scheme == "file") {
@@ -101,6 +173,29 @@ object AndroidLevelArchive {
     fun createSessionTempDir(context: Context, prefix: String): File {
         val root = File(context.cacheDir, "adoktl_sessions").apply { mkdirs() }
         return File(root, "${prefix}_${System.nanoTime()}").apply { mkdirs() }
+    }
+
+    fun inspectZipLevelsFromUri(context: Context, uri: Uri): List<ZipLevelChoice> {
+        AndroidSafResolver.resolveDirectFile(context, uri)?.let { direct ->
+            return inspectZipLevels(direct)
+        }
+        val out = ArrayList<ZipLevelChoice>()
+        context.contentResolver.openInputStream(uri)?.use { raw ->
+            ZipInputStream(BufferedInputStream(raw, 64 * 1024)).use { zis ->
+                while (true) {
+                    val entry = zis.nextEntry ?: break
+                    if (!entry.isDirectory) {
+                        val norm = entry.name.replace('\\', '/')
+                        if (!isIgnoredMetadataEntry(norm) && norm.lowercase().endsWith(".adofai")) {
+                            out.add(ZipLevelChoice(entryPath = entry.name, sizeBytes = entry.size.coerceAtLeast(0L)))
+                        }
+                    }
+                    zis.closeEntry()
+                }
+            }
+        }
+        out.sortBy { it.entryPath.lowercase() }
+        return out
     }
 
     fun inspectZipLevels(file: File): List<ZipLevelChoice> {
@@ -169,17 +264,16 @@ object AndroidLevelArchive {
             songTitle = settings.song.trim()
         ) ?: return null
 
-        CompatZipArchive.open(zipRawFile).use { zip ->
-            val rawName = ctx.normalizedToRawName[pickedEntry] ?: pickedEntry
-            val ze = zip.getEntry(rawName) ?: findEntryCaseInsensitive(zip, pickedEntry) ?: return null
-            val ext = pickedEntry.substringAfterLast('.', "").lowercase()
-            val outName = if (ext.isNotEmpty()) "__adoktl_audio__.$ext" else "__adoktl_audio__"
-            val target = File(ctx.tempDir, outName)
-            zip.getInputStream(ze).use { input ->
-                FileOutputStream(target).use { output -> input.copyTo(output) }
-            }
-            return target
+        val zip = ctx.zipHandle
+        val rawName = ctx.normalizedToRawName[pickedEntry] ?: pickedEntry
+        val ze = zip.getEntry(rawName) ?: findEntryCaseInsensitive(zip, pickedEntry) ?: return null
+        val ext = pickedEntry.substringAfterLast('.', "").lowercase()
+        val outName = if (ext.isNotEmpty()) "__adoktl_audio__.$ext" else "__adoktl_audio__"
+        val target = File(ctx.tempDir, outName)
+        zip.getInputStream(ze).use { input ->
+            FileOutputStream(target).use { output -> input.copyTo(output, 64 * 1024) }
         }
+        return target
     }
 
     fun extractZipImages(
@@ -190,35 +284,166 @@ object AndroidLevelArchive {
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
     ) {
         if (imagePaths.isEmpty()) return
-        CompatZipArchive.open(zipRawFile).use { zip ->
-            val total = imagePaths.size
-            val extractedTargets = HashMap<String, File>()
-            for ((index, rawPath) in imagePaths.withIndex()) {
-                if (isCancelled()) return
-                val entryName = pickZipImageEntry(ctx.entryDir, rawPath, ctx.allFileNames)
-                if (entryName != null) {
-                    val safeRel = sanitizeRelativePath(rawPath)
-                    val target = File(ctx.tempDir, safeRel)
-                    target.parentFile?.mkdirs()
-                    val existing = extractedTargets[entryName]
-                    if (existing != null && existing.exists()) {
-                        if (existing.absolutePath != target.absolutePath && !target.exists()) {
-                            existing.copyTo(target, overwrite = false)
+        val zip = ctx.zipHandle
+        val total = imagePaths.size
+        val extractedTargets = HashMap<String, File>()
+        for ((index, rawPath) in imagePaths.withIndex()) {
+            if (isCancelled()) return
+            val entryName = pickZipImageEntry(ctx.entryDir, rawPath, ctx.allFileNames)
+            if (entryName != null) {
+                val safeRel = sanitizeRelativePath(rawPath)
+                val target = File(ctx.tempDir, safeRel)
+                target.parentFile?.mkdirs()
+                val existing = extractedTargets[entryName]
+                if (existing != null && existing.exists()) {
+                    if (existing.absolutePath != target.absolutePath && !target.exists()) {
+                        existing.copyTo(target, overwrite = false)
+                    }
+                } else if (!target.exists()) {
+                    val rawName = ctx.normalizedToRawName[entryName] ?: entryName
+                    val ze = zip.getEntry(rawName) ?: findEntryCaseInsensitive(zip, entryName)
+                    if (ze != null) {
+                        zip.getInputStream(ze).use { input ->
+                            FileOutputStream(target).use { output -> input.copyTo(output, 64 * 1024) }
                         }
-                    } else if (!target.exists()) {
-                        val rawName = ctx.normalizedToRawName[entryName] ?: entryName
-                        val ze = zip.getEntry(rawName) ?: findEntryCaseInsensitive(zip, entryName)
-                        if (ze != null) {
-                            zip.getInputStream(ze).use { input ->
-                                FileOutputStream(target).use { output -> input.copyTo(output) }
+                        extractedTargets[entryName] = target
+                    }
+                }
+            }
+            val done = index + 1
+            if (done == total || (done and 3) == 0) onProgress(done, total)
+        }
+    }
+
+    data class StreamedZipChart(
+        val levelData: LevelData,
+        val tempDir: File,
+        val explicitAudio: String?,
+        val entryDir: String
+    )
+
+    fun extractZipChartFromUri(
+        context: Context,
+        uri: Uri,
+        targetEntryPath: String?,
+        isCancelled: () -> Boolean = { false },
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
+    ): StreamedZipChart {
+        val tempDir = createSessionTempDir(context, "zip")
+        try {
+            // Pass 1: stream ZIP entries once to list all entry names and parse the chosen .adofai chart.
+            val allNames = ArrayList<String>()
+            var chosenName: String? = null
+            var chosenJson: String? = null
+            val targetNorm = targetEntryPath?.replace('\\', '/')
+
+            context.contentResolver.openInputStream(uri)?.use { raw ->
+                ZipInputStream(BufferedInputStream(raw, 64 * 1024)).use { zis ->
+                    while (!isCancelled()) {
+                        val entry = zis.nextEntry ?: break
+                        if (!entry.isDirectory) {
+                            val norm = entry.name.replace('\\', '/')
+                            if (!isIgnoredMetadataEntry(norm)) {
+                                allNames.add(norm)
+                                val isMatch = if (!targetNorm.isNullOrBlank()) {
+                                    norm == targetNorm || norm.equals(targetNorm, ignoreCase = true)
+                                } else {
+                                    norm.lowercase().endsWith(".adofai") &&
+                                        (chosenName == null || norm.lowercase() < chosenName!!.lowercase())
+                                }
+                                if (isMatch) {
+                                    chosenName = norm
+                                    chosenJson = zis.readBytes().toString(Charsets.UTF_8)
+                                }
                             }
-                            extractedTargets[entryName] = target
+                        }
+                        zis.closeEntry()
+                    }
+                }
+            } ?: throw IllegalStateException("Unable to open ZIP URI: $uri")
+
+            if (isCancelled()) throw InterruptedException("Cancelled")
+            val jsonText = chosenJson ?: throw IllegalArgumentException("No .adofai file found in ZIP")
+            val levelData = LevelParser.parse(jsonText)
+            val entryDir = (chosenName ?: "").substringBeforeLast('/', "").let { if (it.isEmpty()) "" else "$it/" }
+
+            // Collect needed audio & image entries from parsed chart
+            val neededEntries = HashMap<String, MutableList<File>>()
+            val audioEntry = findAudioEntry(
+                entryDir = entryDir,
+                files = allNames,
+                songFilename = levelData.settings.songFilename.trim(),
+                songTitle = levelData.settings.song.trim()
+            )
+            var audioFile: File? = null
+            if (audioEntry != null) {
+                val ext = audioEntry.substringAfterLast('.', "").lowercase()
+                val outName = if (ext.isNotEmpty()) "__adoktl_audio__.$ext" else "__adoktl_audio__"
+                audioFile = File(tempDir, outName)
+                neededEntries.getOrPut(audioEntry) { ArrayList() }.add(audioFile)
+            }
+
+            val imgSet = LinkedHashSet<String>()
+            if (levelData.settings.trackTexture.isNotBlank()) imgSet.add(levelData.settings.trackTexture)
+            if (levelData.settings.bgImage.isNotBlank()) imgSet.add(levelData.settings.bgImage)
+            for (d in levelData.decorations) {
+                val img = d.getString("decorationImage")
+                if (img.isNotBlank()) imgSet.add(img)
+            }
+            for (a in levelData.actions) {
+                for (k in arrayOf("bgImage", "decorationImage", "trackTexture")) {
+                    val img = a.getString(k)
+                    if (img.isNotBlank()) imgSet.add(img)
+                }
+            }
+            for (rawPath in imgSet) {
+                val entryName = pickZipImageEntry(entryDir, rawPath, allNames) ?: continue
+                val target = File(tempDir, sanitizeRelativePath(rawPath))
+                neededEntries.getOrPut(entryName) { ArrayList() }.add(target)
+            }
+
+            // Pass 2: stream ONLY the needed entries directly to sessionTempDir (no copy of the .zip itself!)
+            if (neededEntries.isNotEmpty() && !isCancelled()) {
+                val totalNeeded = neededEntries.size
+                var doneNeeded = 0
+                context.contentResolver.openInputStream(uri)?.use { raw ->
+                    ZipInputStream(BufferedInputStream(raw, 64 * 1024)).use { zis ->
+                        while (!isCancelled()) {
+                            val entry = zis.nextEntry ?: break
+                            if (!entry.isDirectory) {
+                                val norm = entry.name.replace('\\', '/')
+                                val targets = neededEntries[norm]
+                                if (targets != null && targets.isNotEmpty()) {
+                                    val primary = targets[0]
+                                    primary.parentFile?.mkdirs()
+                                    FileOutputStream(primary).use { out -> zis.copyTo(out, 64 * 1024) }
+                                    for (i in 1 until targets.size) {
+                                        val extra = targets[i]
+                                        if (extra.absolutePath != primary.absolutePath && !extra.exists()) {
+                                            extra.parentFile?.mkdirs()
+                                            primary.copyTo(extra, overwrite = false)
+                                        }
+                                    }
+                                    doneNeeded++
+                                    onProgress(doneNeeded, totalNeeded)
+                                    if (doneNeeded >= totalNeeded) break
+                                }
+                            }
+                            zis.closeEntry()
                         }
                     }
                 }
-                val done = index + 1
-                if (done == total || (done and 3) == 0) onProgress(done, total)
             }
+
+            return StreamedZipChart(
+                levelData = levelData,
+                tempDir = tempDir,
+                explicitAudio = audioFile?.takeIf { it.exists() }?.absolutePath,
+                entryDir = entryDir
+            )
+        } catch (t: Throwable) {
+            tempDir.deleteRecursively()
+            throw t
         }
     }
 
@@ -227,15 +452,49 @@ object AndroidLevelArchive {
         file: File,
         isCancelled: () -> Boolean = { false },
         onProgress: (stage: String, fraction: Float) -> Unit = { _, _ -> }
+    ): ExtractedIlytx = extractIlytxFromStream(
+        context = context,
+        rawStream = FileInputStream(file),
+        totalBytesHint = file.length().coerceAtLeast(1L),
+        isCancelled = isCancelled,
+        onProgress = onProgress
+    )
+
+    fun extractIlytxFromPathOrUri(
+        context: Context,
+        pathOrUri: String,
+        isCancelled: () -> Boolean = { false },
+        onProgress: (stage: String, fraction: Float) -> Unit = { _, _ -> }
+    ): ExtractedIlytx {
+        if (pathOrUri.startsWith("content://")) {
+            val uri = Uri.parse(pathOrUri)
+            AndroidSafResolver.resolveDirectFile(context, uri)?.let { direct ->
+                return extractIlytx(context, direct, isCancelled, onProgress)
+            }
+            val sizeHint = querySourceSizeBytes(context, pathOrUri).coerceAtLeast(1L)
+            val stream = context.contentResolver.openInputStream(uri)
+                ?: throw IllegalStateException("Unable to open .ilytx URI: $pathOrUri")
+            return extractIlytxFromStream(context, stream, sizeHint, isCancelled, onProgress)
+        }
+        val f = if (pathOrUri.startsWith("file://")) File(Uri.parse(pathOrUri).path ?: pathOrUri) else File(pathOrUri)
+        return extractIlytx(context, f, isCancelled, onProgress)
+    }
+
+    private fun extractIlytxFromStream(
+        context: Context,
+        rawStream: InputStream,
+        totalBytesHint: Long,
+        isCancelled: () -> Boolean,
+        onProgress: (stage: String, fraction: Float) -> Unit
     ): ExtractedIlytx {
         val tempDir = createSessionTempDir(context, "ilytx")
         try {
-            val fileBytes = file.length().coerceAtLeast(1L)
+            val fileBytes = totalBytesHint.coerceAtLeast(1L)
             var levelBytes: ByteArray? = null
             var manifestBytes: ByteArray? = null
             var extractedAudio: File? = null
 
-            val counting = CountingInputStream(BufferedInputStream(FileInputStream(file), 64 * 1024))
+            val counting = CountingInputStream(BufferedInputStream(rawStream, 64 * 1024))
             XZInputStream(counting).use { xzIn ->
                 val headerBuf = ByteArray(TarParser.BLOCK_SIZE)
                 val copyBuf = ByteArray(64 * 1024)

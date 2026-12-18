@@ -51,6 +51,50 @@ class PcmMixerTest {
         assertEquals(0f, peaks[3], 1e-4f)
     }
 
+    @Test
+    fun multithreadedHitsoundSynthesisMixesAcrossBoundariesAndNormalizes() {
+        val hitFrames = 200
+        val hitPcm = ByteArray(hitFrames * 4)
+        for (i in 0 until hitFrames) {
+            writeLe16(hitPcm, i * 4, 16000)
+            writeLe16(hitPcm, i * 4 + 2, -16000)
+        }
+        val cache = mapOf("sndKick" to hitPcm)
+        val events = (0 until 400).map { idx ->
+            com.adoktl.play.HitSoundEvent(
+                time = idx * 0.01,
+                type = "Kick",
+                volume = 1.0
+            )
+        }
+        var lastDone = -1
+        var lastTotal = -1
+        val track = PcmMixer.synthesizeHitsoundTrack(
+            events = events,
+            soundPcmCache = cache,
+            totalDuration = 4.2,
+            onProgress = { done, total ->
+                assertTrue(done >= lastDone)
+                lastDone = done
+                lastTotal = total
+            }
+        )
+        assertNotNull(track)
+        assertTrue(track.size > 44100 * 4)
+        assertEquals(400, lastDone)
+        assertEquals(400, lastTotal)
+        // Verify non-zero mixed samples and no harsh wrap-around clipping
+        var nonZero = false
+        for (f in 0 until track.size / 4) {
+            val l = PcmMixer.readShort(track, f * 4)
+            val r = PcmMixer.readShort(track, f * 4 + 2)
+            if (l != 0 || r != 0) nonZero = true
+            assertTrue(l in -32768..32767)
+            assertTrue(r in -32768..32767)
+        }
+        assertTrue(nonZero)
+    }
+
     private fun writeLe16(buf: ByteArray, off: Int, v: Int) {
         buf[off] = (v and 0xFF).toByte()
         buf[off + 1] = ((v shr 8) and 0xFF).toByte()

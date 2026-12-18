@@ -1,11 +1,14 @@
 package com.adoktl.android
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -43,6 +47,7 @@ import com.adoktl.ui.FilePickResult
 import com.adoktl.ui.LevelEntry
 import com.adoktl.ui.ZipArchiveSelection
 import com.adoktl.ui.i18n.AndroidI18nBridge
+import com.adoktl.ui.platform.PlatformPermissions
 import com.adoktl.ui.theme.ADOKTLTheme
 import com.adoktl.util.DebugLog
 import java.util.Locale
@@ -54,38 +59,117 @@ private data class PendingFolderPermissionRequest(
 
 class MainActivity : ComponentActivity() {
 
+    private val allFilesSettingsLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        PlatformPermissions.refresh()
+    }
+
+    private val storagePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        PlatformPermissions.refresh()
+    }
+
+    private val notificationSettingsLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        PlatformPermissions.refresh()
+    }
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        PlatformPermissions.refresh()
+        if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (!ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.POST_NOTIFICATIONS)) {
+                openNotificationSettings()
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        PlatformPermissions.refresh()
+    }
+
+    private fun openAllFilesSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val appIntent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            try {
+                allFilesSettingsLauncher.launch(appIntent)
+            } catch (_: Throwable) {
+                try {
+                    allFilesSettingsLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                } catch (t: Throwable) {
+                    DebugLog.log("Failed to open all-files settings: ${t.message}")
+                }
+            }
+        } else {
+            storagePermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    }
+
+    private fun requestNotificationAccess() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (!PlatformPermissions.hasNotificationAccess(this)) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                openNotificationSettings()
+            }
+        } else {
+            openNotificationSettings()
+        }
+    }
+
+    private fun openNotificationSettings() {
+        try {
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                }
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+            }
+            notificationSettingsLauncher.launch(intent)
+        } catch (t: Throwable) {
+            DebugLog.log("Failed to open notification settings: ${t.message}")
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         AndroidI18nBridge.configure(this)
         ResourcePackManager.configure(this)
         SettingsStore.configure(this)
+        PlatformPermissions.configure(
+            context = this,
+            onRequestAllFiles = ::openAllFilesSettings,
+            onRequestNotification = ::requestNotificationAccess
+        )
 
         var initialFilePath: String? = null
         var initialTitle = ""
         var initialBaseDir: String? = null
         intent?.data?.let { uri ->
             try {
-                val copied = AndroidLevelArchive.copyUriToCache(this, uri)
-                if (AndroidLevelArchive.isZipFile(copied.file) || AndroidLevelArchive.isIlytxFile(copied.file)) {
-                    initialFilePath = copied.file.absolutePath
-                    initialTitle = copied.displayName
-                } else {
-                    when (val res = AndroidSafResolver.prepareOpenedAdofai(this, uri, copied.file, copied.displayName)) {
-                        is AndroidSafResolver.OpenDocResolution.DirectFile -> {
-                            initialFilePath = res.file.absolutePath
-                            initialTitle = res.displayName
-                            initialBaseDir = res.baseDir
-                        }
-                        is AndroidSafResolver.OpenDocResolution.NeedsFolderPermission -> {
-                            initialFilePath = copied.file.absolutePath
-                            initialTitle = copied.displayName
-                            initialBaseDir = copied.file.parentFile?.absolutePath
-                        }
+                val direct = AndroidSafResolver.resolveDirectFile(this, uri)
+                if (direct != null) {
+                    initialFilePath = direct.absolutePath
+                    initialTitle = direct.name
+                    if (!AndroidLevelArchive.isZipFile(direct) && !AndroidLevelArchive.isIlytxFile(direct)) {
+                        initialBaseDir = direct.parentFile?.absolutePath
                     }
+                } else {
+                    initialFilePath = uri.toString()
+                    initialTitle = AndroidLevelArchive.queryDisplayName(this, uri)
                 }
             } catch (e: Exception) {
-                DebugLog.log("Failed to open intent URI: ${e.message}")
+                DebugLog.log("Failed to inspect intent URI: ${e.message}")
             }
         }
 
@@ -118,8 +202,9 @@ class MainActivity : ComponentActivity() {
                 if (uri == null || cb == null) return@rememberLauncherForActivityResult
                 Thread({
                     try {
-                        val copied = AndroidLevelArchive.copyUriToCache(this@MainActivity, uri)
-                        runOnUiThread { cb(copied.file.absolutePath) }
+                        val direct = AndroidSafResolver.resolveDirectFile(this@MainActivity, uri)
+                        val path = direct?.absolutePath ?: AndroidLevelArchive.copyUriToCache(this@MainActivity, uri).file.absolutePath
+                        runOnUiThread { cb(path) }
                     } catch (t: Throwable) {
                         DebugLog.log("Resource file pick failed: ${t.message}")
                     }
@@ -140,8 +225,8 @@ class MainActivity : ComponentActivity() {
                         FilePickResult(
                             json = "",
                             title = req.resolution.displayName,
-                            baseUri = req.resolution.copiedFile.parentFile?.absolutePath,
-                            filePath = req.resolution.copiedFile.absolutePath
+                            baseUri = null,
+                            filePath = req.resolution.documentUri.toString()
                         )
                     )
                     return@rememberLauncherForActivityResult
@@ -159,7 +244,7 @@ class MainActivity : ComponentActivity() {
                                 json = "",
                                 title = req.resolution.displayName,
                                 baseUri = safRef,
-                                filePath = req.resolution.copiedFile.absolutePath
+                                filePath = req.resolution.documentUri.toString()
                             )
                         )
                     }
@@ -182,12 +267,14 @@ class MainActivity : ComponentActivity() {
 
                 Thread({
                     try {
-                        val copied = AndroidLevelArchive.copyUriToCache(this@MainActivity, uri)
-                        val file = copied.file
-                        val displayName = copied.displayName
-                        when {
-                            AndroidLevelArchive.isZipFile(file) -> {
-                                val entries = AndroidLevelArchive.inspectZipLevels(file)
+                        val displayName = AndroidLevelArchive.queryDisplayName(this@MainActivity, uri)
+                        val directFile = AndroidSafResolver.resolveDirectFile(this@MainActivity, uri)
+                        val sourcePathOrUri = directFile?.absolutePath ?: uri.toString()
+                        val kind = AndroidLevelArchive.detectKind(this@MainActivity, uri, displayName)
+
+                        when (kind) {
+                            AndroidLevelArchive.InputKind.ZIP -> {
+                                val entries = AndroidLevelArchive.inspectZipLevelsFromUri(this@MainActivity, uri)
                                 runOnUiThread {
                                     when {
                                         entries.isEmpty() -> onError?.invoke("NO_LEVELS_IN_ZIP")
@@ -199,14 +286,14 @@ class MainActivity : ComponentActivity() {
                                                     json = "",
                                                     title = "$displayName · $entryName",
                                                     baseUri = null,
-                                                    filePath = file.absolutePath,
+                                                    filePath = sourcePathOrUri,
                                                     archiveEntry = only.entryPath
                                                 )
                                             )
                                         }
                                         else -> onZip?.invoke(
                                             ZipArchiveSelection(
-                                                filePath = file.absolutePath,
+                                                filePath = sourcePathOrUri,
                                                 archiveName = displayName,
                                                 entries = entries
                                             )
@@ -214,24 +301,23 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
-                            AndroidLevelArchive.isIlytxFile(file) -> {
+                            AndroidLevelArchive.InputKind.ILYTX -> {
                                 runOnUiThread {
                                     onPicked?.invoke(
                                         FilePickResult(
                                             json = "",
                                             title = displayName,
                                             baseUri = null,
-                                            filePath = file.absolutePath
+                                            filePath = sourcePathOrUri
                                         )
                                     )
                                 }
                             }
-                            else -> {
+                            AndroidLevelArchive.InputKind.ADOFAI -> {
                                 when (
                                     val resolved = AndroidSafResolver.prepareOpenedAdofai(
                                         context = this@MainActivity,
                                         uri = uri,
-                                        copiedFile = file,
                                         displayName = displayName
                                     )
                                 ) {
@@ -243,6 +329,18 @@ class MainActivity : ComponentActivity() {
                                                     title = resolved.displayName,
                                                     baseUri = resolved.baseDir,
                                                     filePath = resolved.file.absolutePath
+                                                )
+                                            )
+                                        }
+                                    }
+                                    is AndroidSafResolver.OpenDocResolution.DirectUri -> {
+                                        runOnUiThread {
+                                            onPicked?.invoke(
+                                                FilePickResult(
+                                                    json = "",
+                                                    title = resolved.displayName,
+                                                    baseUri = resolved.baseDir,
+                                                    filePath = resolved.uri.toString()
                                                 )
                                             )
                                         }
@@ -343,8 +441,8 @@ class MainActivity : ComponentActivity() {
                                 FilePickResult(
                                     json = "",
                                     title = req.resolution.displayName,
-                                    baseUri = req.resolution.copiedFile.parentFile?.absolutePath,
-                                    filePath = req.resolution.copiedFile.absolutePath
+                                    baseUri = null,
+                                    filePath = req.resolution.documentUri.toString()
                                 )
                             )
                         },
@@ -354,9 +452,9 @@ class MainActivity : ComponentActivity() {
                         text = {
                             Text(
                                 if (isZh) {
-                                    "当前谱面引用了同目录下的音频或贴图资源。受 Android 安全限制，单个文件无法直接读取同目录资源。\n\n请选择一次该谱面所在文件夹（若授权整个谱库根目录，后续子目录谱面可自动读取）。"
+                                    "当前谱面引用了同目录下的音频或贴图资源。受 Android 安全限制，单个文件无法直接读取同目录资源。\n\n请选择一次该谱面所在文件夹（若在设置中开启“所有文件访问权限”，后续加载谱面无需再逐次授权）。"
                                 } else {
-                                    "This chart references companion audio or image files. Under Android Scoped Storage, opening a single document does not grant sibling file access.\n\nGrant folder access once (you can select the parent library folder so nested charts work automatically)."
+                                    "This chart references companion audio or image files. Under Android Scoped Storage, opening a single document does not grant sibling file access.\n\nGrant folder access once (or enable All Files Access in Settings to skip folder prompts)."
                                 }
                             )
                         },
@@ -379,8 +477,8 @@ class MainActivity : ComponentActivity() {
                                     FilePickResult(
                                         json = "",
                                         title = req.resolution.displayName,
-                                        baseUri = req.resolution.copiedFile.parentFile?.absolutePath,
-                                        filePath = req.resolution.copiedFile.absolutePath
+                                        baseUri = null,
+                                        filePath = req.resolution.documentUri.toString()
                                     )
                                 )
                             }) {
@@ -427,19 +525,26 @@ fun AndroidFolderPickerButton(onResult: (FilePickResult) -> Unit) {
                     )
                     val adofaiFiles = findAllAdofai(context, uri)
                     if (adofaiFiles.isEmpty()) return@Thread
-                    val levels = adofaiFiles.mapNotNull { (fileUri, displayTitle, parentDocId) ->
-                        val json = context.contentResolver.openInputStream(fileUri)?.use {
-                            it.reader().readText()
-                        } ?: return@mapNotNull null
+                    val levels = adofaiFiles.map { (fileUri, displayTitle, parentDocId) ->
+                        val direct = AndroidSafResolver.resolveDirectFile(context, fileUri)
                         LevelEntry(
-                            json = json,
+                            json = "",
                             title = displayTitle,
-                            baseUri = AndroidSafResolver.encodeSafRef(uri, parentDocId)
+                            baseUri = direct?.parentFile?.absolutePath ?: AndroidSafResolver.encodeSafRef(uri, parentDocId),
+                            filePath = direct?.absolutePath ?: fileUri.toString()
                         )
                     }
                     if (levels.isNotEmpty()) {
                         android.os.Handler(context.mainLooper).post {
-                            onResult(FilePickResult("", levels.first().title, levels.first().baseUri ?: uri.toString(), levels))
+                            onResult(
+                                FilePickResult(
+                                    json = "",
+                                    title = levels.first().title,
+                                    baseUri = levels.first().baseUri ?: uri.toString(),
+                                    levels = levels,
+                                    filePath = if (levels.size == 1) levels.first().filePath else null
+                                )
+                            )
                         }
                     }
                 } catch (e: Exception) {

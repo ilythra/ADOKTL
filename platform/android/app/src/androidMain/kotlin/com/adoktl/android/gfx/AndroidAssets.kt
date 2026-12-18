@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.net.Uri
 import android.util.Base64
 import com.adoktl.render.gfx.GfxDevice
 import com.adoktl.render.gfx.GfxTexture
@@ -183,29 +184,68 @@ object AndroidAssets {
     fun probeLevelTextures(
         baseDir: String?,
         imagePaths: List<String>,
-        texts: List<String>
+        texts: List<String>,
+        context: Context? = null,
+        safImageUris: Map<String, Uri> = emptyMap()
     ): TextureProbeResult {
         val rootDir = baseDir?.takeIf { it.isNotBlank() }?.let { File(it) }
         val dirCache = ConcurrentHashMap<File, Map<String, File>>()
+        val probed = arrayOfNulls<TextureProbeItem>(imagePaths.size)
+        val probeOne: (Int) -> Unit = { idx ->
+            val path = imagePaths[idx]
+            val safUri = resolveSafUri(safImageUris, path)
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            if (safUri != null && context != null) {
+                try {
+                    context.contentResolver.openInputStream(safUri)?.use { input ->
+                        BitmapFactory.decodeStream(input, null, opts)
+                    }
+                } catch (_: Throwable) {}
+            } else {
+                val file = resolveAssetFile(rootDir, path, dirCache)
+                if (file != null) {
+                    BitmapFactory.decodeFile(file.absolutePath, opts)
+                }
+            }
+            val w = opts.outWidth
+            val h = opts.outHeight
+            if (w > 0 && h > 0) {
+                probed[idx] = TextureProbeItem(w, h)
+            }
+        }
+
+        if (imagePaths.size >= 8) {
+            val workers = Runtime.getRuntime().availableProcessors().coerceIn(2, 4).coerceAtMost(imagePaths.size)
+            val cursor = AtomicInteger(0)
+            val threads = Array(workers) { w ->
+                Thread({
+                    while (true) {
+                        val idx = cursor.getAndIncrement()
+                        if (idx >= imagePaths.size) break
+                        probeOne(idx)
+                    }
+                }, "ADOKTL-TexProbe-$w").apply { isDaemon = true; start() }
+            }
+            for (t in threads) {
+                try { t.join() } catch (_: InterruptedException) { break }
+            }
+        } else {
+            for (i in imagePaths.indices) probeOne(i)
+        }
+
         val items = ArrayList<TextureProbeItem>(imagePaths.size)
         var totalBytes = 0L
         var maxSingle = 0L
         var maxW = 0
         var maxH = 0
-        for (path in imagePaths) {
-            val file = resolveAssetFile(rootDir, path, dirCache) ?: continue
-            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(file.absolutePath, opts)
-            val w = opts.outWidth
-            val h = opts.outHeight
-            if (w <= 0 || h <= 0) continue
-            val item = TextureProbeItem(w, h)
+        for (item in probed) {
+            if (item == null) continue
             items.add(item)
             val b = item.rawBytes
             totalBytes += b
             if (b > maxSingle) maxSingle = b
-            if (w > maxW) maxW = w
-            if (h > maxH) maxH = h
+            if (item.width > maxW) maxW = item.width
+            if (item.height > maxH) maxH = item.height
         }
         val textEstBytes = texts.size.toLong() * 512L * 1024L
         totalBytes += textEstBytes
@@ -300,8 +340,10 @@ object AndroidAssets {
         imagePaths: List<String>,
         texts: List<String>,
         maxTextureEdge: Int = 0,
-        sequentialThresholdBytes: Long = 128L * 1024L * 1024L,
+        sequentialThresholdBytes: Long = 256L * 1024L * 1024L,
         estimatedRawBytes: Long = 0L,
+        context: Context? = null,
+        safImageUris: Map<String, Uri> = emptyMap(),
         isCancelled: () -> Boolean = { false },
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
     ): DecodedLevelAssets {
@@ -317,14 +359,25 @@ object AndroidAssets {
         val nextTask = AtomicInteger(0)
         val doneCount = AtomicInteger(0)
 
-        val limitWorkers = estimatedRawBytes >= sequentialThresholdBytes || maxTextureEdge > 0
-        val workerCount = if (limitWorkers) 1 else Runtime.getRuntime().availableProcessors().coerceIn(2, 4).coerceAtMost(total)
+        val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
+        val workerCount = if (estimatedRawBytes >= sequentialThresholdBytes && maxTextureEdge <= 0) {
+            2.coerceAtMost(total)
+        } else {
+            cores.coerceIn(2, 4).coerceAtMost(total)
+        }
         val worker = {
             while (!isCancelled()) {
                 val idx = nextTask.getAndIncrement()
                 if (idx >= total) break
                 if (idx < imgCount) {
-                    decodedImages[idx] = decodeDiskImageFast(rootDir, imagePaths[idx], dirCache, maxTextureEdge)
+                    decodedImages[idx] = decodeImageFast(
+                        baseDir = rootDir,
+                        rawPath = imagePaths[idx],
+                        dirCache = dirCache,
+                        maxTextureEdge = maxTextureEdge,
+                        context = context,
+                        safImageUris = safImageUris
+                    )
                 } else {
                     decodedTexts[idx - imgCount] = decodeTextBitmap(texts[idx - imgCount])
                 }
@@ -401,18 +454,41 @@ object AndroidAssets {
             bmp.rgba
         )
 
-    private fun decodeDiskImageFast(
+    private fun resolveSafUri(safImageUris: Map<String, Uri>, rawPath: String): Uri? {
+        if (safImageUris.isEmpty() || rawPath.isBlank()) return null
+        safImageUris[rawPath]?.let { return it }
+        val norm = rawPath.replace('\\', '/').trim().removePrefix("./")
+        return safImageUris[norm]
+    }
+
+    private fun decodeImageFast(
         baseDir: File?,
         rawPath: String,
         dirCache: ConcurrentHashMap<File, Map<String, File>>,
-        maxTextureEdge: Int
+        maxTextureEdge: Int,
+        context: Context?,
+        safImageUris: Map<String, Uri>
     ): DecodedBitmap? {
-        val file = resolveAssetFile(baseDir, rawPath, dirCache) ?: return null
-        val len = file.length()
-        if (len <= 0L || len > 256L * 1024L * 1024L) return null
+        val safUri = resolveSafUri(safImageUris, rawPath)
+        val file = if (safUri == null) resolveAssetFile(baseDir, rawPath, dirCache) else null
+        if (safUri == null && file == null) return null
+        if (file != null) {
+            val len = file.length()
+            if (len <= 0L || len > 256L * 1024L * 1024L) return null
+        }
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (safUri != null && context != null) {
+            try {
+                context.contentResolver.openInputStream(safUri)?.use {
+                    BitmapFactory.decodeStream(it, null, bounds)
+                }
+            } catch (_: Throwable) {
+                return null
+            }
+        } else if (file != null) {
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+        }
         val origW = bounds.outWidth
         val origH = bounds.outHeight
         if (origW <= 0 || origH <= 0) return null
@@ -432,7 +508,11 @@ object AndroidAssets {
             inSampleSize = sample
         }
         val bmp = try {
-            FileInputStream(file).use { BitmapFactory.decodeStream(it, null, decodeOpts) }
+            if (safUri != null && context != null) {
+                context.contentResolver.openInputStream(safUri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
+            } else if (file != null) {
+                FileInputStream(file).use { BitmapFactory.decodeStream(it, null, decodeOpts) }
+            } else null
         } catch (_: OutOfMemoryError) {
             null
         } catch (_: Exception) {
