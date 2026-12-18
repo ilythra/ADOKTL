@@ -154,15 +154,18 @@ compose.desktop {
             linux {
                 packageName = "adoktl"
                 debPackageVersion = "${parsedVersion.coreVersion}-1"
+                iconFile.set(rootProject.file("assets/icon/adoktl_icon.png"))
             }
 
             windows {
                 menuGroup = "ADOKTL"
                 upgradeUuid = "a1b2c3d4-e5f6-7890-abcd-ef0123456789"
+                iconFile.set(rootProject.file("assets/icon/adoktl_icon.ico"))
             }
 
             macOS {
                 bundleID = "com.adoktl.player"
+                iconFile.set(rootProject.file("assets/icon/adoktl_icon.icns"))
             }
         }
 

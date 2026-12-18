@@ -4,6 +4,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import com.adoktl.settings.AppSettings
@@ -141,5 +142,16 @@ class MaterialYouScreensRenderTest {
                 ) {}
             }
         }
+    }
+
+    @Test
+    fun desktopWindowIconLoadsFromClasspathAtExpectedResolution() {
+        val bytes = Thread.currentThread().contextClassLoader
+            ?.getResourceAsStream("icon/adoktl_icon.png")
+            ?.use { it.readBytes() }
+        assertNotNull(bytes, "Expected icon/adoktl_icon.png on desktop runtime classpath")
+        val bmp = org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap()
+        assertEquals(256, bmp.width)
+        assertEquals(256, bmp.height)
     }
 }

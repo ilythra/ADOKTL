@@ -12,6 +12,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -95,12 +97,22 @@ fun main() = application {
         onDispose { fullscreenController.dispose() }
     }
 
+    val windowIcon = remember {
+        runCatching {
+            val bytes = LevelSession::class.java.classLoader
+                ?.getResourceAsStream("icon/adoktl_icon.png")
+                ?.use { it.readBytes() }
+            bytes?.let { BitmapPainter(org.jetbrains.skia.Image.makeFromEncoded(it).toComposeImageBitmap()) }
+        }.getOrNull()
+    }
+
     Window(
         onCloseRequest = {
             fullscreenController.dispose()
             exitApplication()
         },
         title = "Alone Dance of Kotlin",
+        icon = windowIcon,
         state = windowState,
         alwaysOnTop = envTopmost,
         onPreviewKeyEvent = { event ->
