@@ -63,7 +63,10 @@ class SceneRenderer(private val device: GfxDevice) {
     private val hudPipeline: GfxPipeline
     private val filterPipelines = HashMap<String, GfxPipeline?>()
 
-    private val tileBatches = HashMap<String, TileBatch>()
+    private val tileMeshes = HashMap<String, TileMeshAsset>()
+    private val tileRunScratch = TileInstanceScratch()
+    private val tileRunBuffers = ArrayList<RunInstanceBuffer>()
+    private val orderedTilesScratch = ArrayList<TileRenderInfo>(256)
     private val objectTileBatches = HashMap<String, TileBatch>()
     private val holdMeshes = HashMap<Int, GfxMesh>()
     private val planetMesh: GfxMesh
@@ -127,8 +130,8 @@ class SceneRenderer(private val device: GfxDevice) {
                 vertexLayout = TILE_VERTEX_LAYOUT,
                 instanceLayout = TILE_INSTANCE_LAYOUT,
                 blend = GfxBlendMode.ALPHA,
-                depthTest = true,
-                depthWrite = true
+                depthTest = false,
+                depthWrite = false
             )
         )
         objectTilePipeline = device.createPipeline(
@@ -1403,28 +1406,66 @@ class SceneRenderer(private val device: GfxDevice) {
 
     private fun drawTiles(tiles: List<TileRenderInfo>) {
         if (tiles.isEmpty()) return
-        for (batch in tileBatches.values) batch.clear()
-
-        for (tile in tiles) {
+        orderedTilesScratch.clear()
+        var prevIndex = Int.MAX_VALUE
+        var descendingSorted = true
+        // LevelPlayer emits ascending tile indices; walk backwards for zero-sort painter's order (highest index first).
+        for (i in tiles.size - 1 downTo 0) {
+            val tile = tiles[i]
             if (tile.opacity <= 0.001) continue
             if (!isVisible(tile)) continue
-            val key = shapeKey(tile)
-            val batch = tileBatches.getOrPut(key) { createBatch(key, tile) }
-            batch.append(tile)
+            if (tile.index > prevIndex) descendingSorted = false
+            prevIndex = tile.index
+            orderedTilesScratch.add(tile)
+        }
+        if (orderedTilesScratch.isEmpty()) return
+        if (!descendingSorted) {
+            orderedTilesScratch.sortByDescending { it.index }
         }
 
         device.bindPipeline(tilePipeline)
         bindSharedTileUniforms()
-        val ordered = tileBatches.values.sortedByDescending { it.firstTileIndex }
-        for (batch in ordered) {
-            if (batch.count == 0) continue
-            bindBatchStyleUniforms(batch.trackStyle)
-            batch.upload(device)
-            device.bindVertexBuffer(batch.vertexBuffer)
-            device.bindIndexBuffer(batch.indexBuffer)
-            device.bindInstanceBuffer(batch.instanceBuffer!!)
-            device.drawIndexed(batch.indexCount, batch.count)
+
+        tileRunScratch.clear()
+        var runIndex = 0
+        var currentKey: String? = null
+        var currentMesh: TileMeshAsset? = null
+        var lastTrackStyle: String? = null
+
+        fun flushRun() {
+            val mesh = currentMesh ?: return
+            val count = tileRunScratch.count
+            if (count <= 0) return
+            if (mesh.trackStyle != lastTrackStyle) {
+                bindBatchStyleUniforms(mesh.trackStyle)
+                lastTrackStyle = mesh.trackStyle
+            }
+            val runBuf = if (runIndex < tileRunBuffers.size) {
+                tileRunBuffers[runIndex]
+            } else {
+                RunInstanceBuffer().also { tileRunBuffers.add(it) }
+            }
+            runIndex++
+            runBuf.upload(device, tileRunScratch.data, count)
+            device.bindVertexBuffer(mesh.vertexBuffer)
+            device.bindIndexBuffer(mesh.indexBuffer)
+            device.bindInstanceBuffer(runBuf.buffer!!)
+            device.drawIndexed(mesh.indexCount, count)
+            tileRunScratch.clear()
         }
+
+        for (i in 0 until orderedTilesScratch.size) {
+            val tile = orderedTilesScratch[i]
+            val key = shapeKey(tile)
+            if (key != currentKey) {
+                flushRun()
+                currentKey = key
+                currentMesh = tileMeshes.getOrPut(key) { createTileMeshAsset(tile) }
+            }
+            tileRunScratch.append(tile, tmpMat)
+        }
+        flushRun()
+        orderedTilesScratch.clear()
     }
 
     private fun drawHolds(holds: List<com.adoktl.play.HoldRenderState>) {
@@ -1819,11 +1860,11 @@ class SceneRenderer(private val device: GfxDevice) {
         indicatorVertices.add(u); indicatorVertices.add(v)
     }
 
-    private fun createBatch(key: String, tile: TileRenderInfo): TileBatch {
+    private fun createTileMeshAsset(tile: TileRenderInfo): TileMeshAsset {
         val mesh = TileMeshGenerator.generateTileMesh(
             tile.prevAngle, tile.angle, tile.midspin, tile.trackStyle
         )
-        return TileBatch(key, tile.trackStyle.ifBlank { "Standard" }, mesh, device)
+        return TileMeshAsset(tile.trackStyle.ifBlank { "Standard" }, mesh, device)
     }
 
     private fun shapeKey(tile: TileRenderInfo): String {
@@ -1901,8 +1942,7 @@ class SceneRenderer(private val device: GfxDevice) {
         return GfxMesh(vb, ib, indices.size)
     }
 
-    private inner class TileBatch(
-        val key: String,
+    private class TileMeshAsset(
         val trackStyle: String,
         mesh: MeshData,
         device: GfxDevice
@@ -1910,11 +1950,6 @@ class SceneRenderer(private val device: GfxDevice) {
         val vertexBuffer: GfxBuffer
         val indexBuffer: GfxBuffer
         val indexCount: Int
-        var instanceBuffer: GfxBuffer? = null
-        var capacity = 0
-        private var data = FloatArray(27 * 256)
-        var count = 0
-        var firstTileIndex = Int.MAX_VALUE
 
         init {
             val vertexCount = mesh.vertices.size / 3
@@ -1940,14 +1975,35 @@ class SceneRenderer(private val device: GfxDevice) {
             )
             indexCount = mesh.indices.size
         }
+    }
+
+    private class RunInstanceBuffer {
+        var buffer: GfxBuffer? = null
+        var capacityInstances = 0
+
+        fun upload(device: GfxDevice, data: FloatArray, count: Int) {
+            val neededBytes = count * 27 * 4
+            if (buffer == null || neededBytes > capacityInstances * 27 * 4) {
+                capacityInstances = max(64, count)
+                buffer = device.createBuffer(
+                    GfxBufferDesc(GfxBufferKind.INSTANCE, GfxBufferUsage.DYNAMIC, capacityInstances * 27 * 4)
+                )
+            }
+            device.updateBuffer(buffer!!, data, count * 27)
+        }
+    }
+
+    private class TileInstanceScratch {
+        var data = FloatArray(27 * 256)
+            private set
+        var count = 0
+            private set
 
         fun clear() {
             count = 0
-            firstTileIndex = Int.MAX_VALUE
         }
 
-        fun append(tile: TileRenderInfo) {
-            if (tile.index < firstTileIndex) firstTileIndex = tile.index
+        fun append(tile: TileRenderInfo, tmpMat: FloatArray) {
             ensureCapacity(count + 1)
             var o = count * 27
             Mat4.trs(
@@ -1978,16 +2034,34 @@ class SceneRenderer(private val device: GfxDevice) {
             while (needed * 27 > newSize) newSize *= 2
             data = data.copyOf(newSize)
         }
+    }
+
+    private inner class TileBatch(
+        val key: String,
+        trackStyle: String,
+        mesh: MeshData,
+        device: GfxDevice
+    ) {
+        private val meshAsset = TileMeshAsset(trackStyle, mesh, device)
+        private val instances = TileInstanceScratch()
+        private val gpuBuffer = RunInstanceBuffer()
+        val trackStyle: String get() = meshAsset.trackStyle
+        val vertexBuffer: GfxBuffer get() = meshAsset.vertexBuffer
+        val indexBuffer: GfxBuffer get() = meshAsset.indexBuffer
+        val indexCount: Int get() = meshAsset.indexCount
+        val instanceBuffer: GfxBuffer? get() = gpuBuffer.buffer
+        val count: Int get() = instances.count
+
+        fun clear() {
+            instances.clear()
+        }
+
+        fun append(tile: TileRenderInfo) {
+            instances.append(tile, tmpMat)
+        }
 
         fun upload(device: GfxDevice) {
-            val neededBytes = count * 27 * 4
-            if (instanceBuffer == null || neededBytes > capacity * 27 * 4) {
-                capacity = max(256, count)
-                instanceBuffer = device.createBuffer(
-                    GfxBufferDesc(GfxBufferKind.INSTANCE, GfxBufferUsage.DYNAMIC, capacity * 27 * 4)
-                )
-            }
-            device.updateBuffer(instanceBuffer!!, data, count * 27)
+            gpuBuffer.upload(device, instances.data, instances.count)
         }
     }
 

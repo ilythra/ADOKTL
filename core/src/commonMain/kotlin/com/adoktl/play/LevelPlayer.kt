@@ -873,9 +873,9 @@ class LevelPlayer(val level: LevelData) {
 
         val visCount = tiles.size
         if (visCount > 0) {
-            val step = min(2e-4f, 0.098f / visCount)
+            val step = min(5e-4f, 1.8f / visCount)
             for (r in 0 until visCount) {
-                tiles[r] = tiles[r].copy(layerZ = 0.09f - r * step)
+                tiles[r] = tiles[r].copy(layerZ = 0.9f - r * step)
             }
         }
 
