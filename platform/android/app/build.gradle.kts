@@ -146,8 +146,8 @@ android {
 
     sourceSets {
         getByName("main") {
-            res.srcDir(syncAndroidI18nRes)
-            assets.srcDir(syncBundledAssets)
+            res.srcDir(syncAndroidI18nRes.map { generatedSharedResDir.get() })
+            assets.srcDir(syncBundledAssets.map { it.destinationDir })
         }
     }
 
@@ -155,5 +155,17 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+    }
+}
+
+tasks.configureEach {
+    if (name == "preBuild" ||
+        (name.startsWith("map") && name.endsWith("SourceSetPaths")) ||
+        (name.startsWith("generate") && name.endsWith("Resources")) ||
+        (name.startsWith("merge") && (name.endsWith("Resources") || name.endsWith("Assets"))) ||
+        (name.startsWith("package") && (name.endsWith("Resources") || name.endsWith("Assets"))) ||
+        (name.startsWith("parse") && name.endsWith("LocalResources"))
+    ) {
+        dependsOn(syncAndroidI18nRes, syncBundledAssets)
     }
 }
