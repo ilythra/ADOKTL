@@ -140,6 +140,8 @@ fun ADOKTLTheme(
         }
     }
     val animatedScheme = animateColorSchemeAsState(targetScheme)
+    val fontFamily = rememberPlatformFontFamily()
+    val typography = remember(fontFamily) { adoktlTypography(fontFamily) }
 
     SyncPlatformSystemBars(resolvedDark)
 
@@ -147,7 +149,7 @@ fun ADOKTLTheme(
         MaterialTheme(
             colorScheme = animatedScheme,
             shapes = ADOKTLShapes,
-            typography = AdoktlTypography,
+            typography = typography,
             content = content
         )
     }

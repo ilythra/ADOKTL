@@ -59,6 +59,11 @@ android {
     defaultConfig {
         minSdk = 26
     }
+    sourceSets {
+        getByName("main") {
+            assets.srcDir("src/commonMain/resources")
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

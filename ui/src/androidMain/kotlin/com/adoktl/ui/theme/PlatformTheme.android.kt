@@ -9,8 +9,12 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.core.view.WindowCompat
 
 @Composable
@@ -24,6 +28,21 @@ actual fun rememberPlatformColorScheme(
         return if (darkTheme) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
     }
     return presetColorScheme(preset, darkTheme)
+}
+
+@Composable
+actual fun rememberPlatformFontFamily(): FontFamily {
+    val assets = LocalContext.current.assets
+    return remember(assets) {
+        runCatching {
+            FontFamily(
+                Font(path = "fonts/suit_regular.ttf", assetManager = assets, weight = FontWeight.Normal),
+                Font(path = "fonts/suit_medium.ttf", assetManager = assets, weight = FontWeight.Medium),
+                Font(path = "fonts/suit_semibold.ttf", assetManager = assets, weight = FontWeight.SemiBold),
+                Font(path = "fonts/suit_bold.ttf", assetManager = assets, weight = FontWeight.Bold)
+            )
+        }.getOrDefault(FontFamily.Default)
+    }
 }
 
 @Composable

@@ -2,6 +2,7 @@ package com.adoktl.ui.theme
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.text.font.FontFamily
 
 @Composable
 expect fun rememberPlatformColorScheme(
@@ -9,6 +10,9 @@ expect fun rememberPlatformColorScheme(
     dynamicColor: Boolean,
     preset: ThemePreset
 ): ColorScheme
+
+@Composable
+expect fun rememberPlatformFontFamily(): FontFamily
 
 @Composable
 expect fun SyncPlatformSystemBars(darkTheme: Boolean)

@@ -1,28 +1,31 @@
 package com.adoktl.ui.theme
 
 import androidx.compose.material3.Typography
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 
 private val BaseTypography = Typography()
 
 /**
- * Material 3 Expressive typography hierarchy with emphasized display/headline weights
- * and crisp section/label styling.
+ * Builds Material 3 Expressive typography applying [fontFamily] across every style
+ * while keeping crisp display/headline weight hierarchy.
  */
-val AdoktlTypography: Typography = Typography(
-    displayLarge = BaseTypography.displayLarge.copy(fontWeight = FontWeight.Bold),
-    displayMedium = BaseTypography.displayMedium.copy(fontWeight = FontWeight.Bold),
-    displaySmall = BaseTypography.displaySmall.copy(fontWeight = FontWeight.SemiBold),
-    headlineLarge = BaseTypography.headlineLarge.copy(fontWeight = FontWeight.Bold),
-    headlineMedium = BaseTypography.headlineMedium.copy(fontWeight = FontWeight.SemiBold),
-    headlineSmall = BaseTypography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-    titleLarge = BaseTypography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-    titleMedium = BaseTypography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-    titleSmall = BaseTypography.titleSmall.copy(fontWeight = FontWeight.Bold),
-    bodyLarge = BaseTypography.bodyLarge,
-    bodyMedium = BaseTypography.bodyMedium,
-    bodySmall = BaseTypography.bodySmall,
-    labelLarge = BaseTypography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-    labelMedium = BaseTypography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-    labelSmall = BaseTypography.labelSmall
+fun adoktlTypography(fontFamily: FontFamily = FontFamily.Default): Typography = Typography(
+    displayLarge = BaseTypography.displayLarge.copy(fontFamily = fontFamily, fontWeight = FontWeight.Bold),
+    displayMedium = BaseTypography.displayMedium.copy(fontFamily = fontFamily, fontWeight = FontWeight.Bold),
+    displaySmall = BaseTypography.displaySmall.copy(fontFamily = fontFamily, fontWeight = FontWeight.SemiBold),
+    headlineLarge = BaseTypography.headlineLarge.copy(fontFamily = fontFamily, fontWeight = FontWeight.Bold),
+    headlineMedium = BaseTypography.headlineMedium.copy(fontFamily = fontFamily, fontWeight = FontWeight.SemiBold),
+    headlineSmall = BaseTypography.headlineSmall.copy(fontFamily = fontFamily, fontWeight = FontWeight.SemiBold),
+    titleLarge = BaseTypography.titleLarge.copy(fontFamily = fontFamily, fontWeight = FontWeight.SemiBold),
+    titleMedium = BaseTypography.titleMedium.copy(fontFamily = fontFamily, fontWeight = FontWeight.SemiBold),
+    titleSmall = BaseTypography.titleSmall.copy(fontFamily = fontFamily, fontWeight = FontWeight.Bold),
+    bodyLarge = BaseTypography.bodyLarge.copy(fontFamily = fontFamily),
+    bodyMedium = BaseTypography.bodyMedium.copy(fontFamily = fontFamily),
+    bodySmall = BaseTypography.bodySmall.copy(fontFamily = fontFamily),
+    labelLarge = BaseTypography.labelLarge.copy(fontFamily = fontFamily, fontWeight = FontWeight.SemiBold),
+    labelMedium = BaseTypography.labelMedium.copy(fontFamily = fontFamily, fontWeight = FontWeight.SemiBold),
+    labelSmall = BaseTypography.labelSmall.copy(fontFamily = fontFamily)
 )
+
+val AdoktlTypography: Typography = adoktlTypography()
