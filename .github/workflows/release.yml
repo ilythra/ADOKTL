@@ -418,6 +418,15 @@ jobs:
           path: release-out/*
           if-no-files-found: error
 
+      - name: Print jpackage logs on failure
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-ChildItem -Path platform/desktop/build/compose/logs -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
+            Write-Host "=== $($_.FullName) ==="
+            Get-Content $_.FullName
+          }
+
   release:
     name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/')

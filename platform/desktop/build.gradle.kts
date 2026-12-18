@@ -148,7 +148,7 @@ compose.desktop {
 
             packageName = "ADOKTL"
             packageVersion = nativePkgVersion
-            description = "专业的谱面播放器"
+            description = "Pure ADOFAI Chart Player"
             vendor = "ADOKTL"
 
             linux {
