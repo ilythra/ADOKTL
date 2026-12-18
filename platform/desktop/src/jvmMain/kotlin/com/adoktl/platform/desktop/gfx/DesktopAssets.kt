@@ -78,7 +78,52 @@ object DesktopAssets {
             holdTexture = hold,
             trackEdgeTextures = loadTrackEdgeTextures(device),
             defaultBgTileTexture = buildDefaultBgTileTexture(device),
-            floorGlowTexture = floorGlow
+            floorGlowTexture = floorGlow,
+            hudFontTexture = buildHudFontAtlas(device),
+            hudFontCols = 16,
+            hudFontRows = 6,
+            hudCharAspect = 48f / 72f
+        )
+    }
+
+    private fun buildHudFontAtlas(device: GfxDevice): com.adoktl.render.gfx.GfxTexture {
+        val cols = 16
+        val rows = 6
+        val cellW = 48
+        val cellH = 72
+        val w = cols * cellW
+        val h = rows * cellH
+        val img = BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB)
+        val g = img.createGraphics()
+        try {
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            g.font = Font(Font.MONOSPACED, Font.BOLD, 46)
+            g.color = Color(255, 255, 255, 255)
+            val fm = g.fontMetrics
+            val baselineInCell = ((cellH - fm.height) / 2f + fm.ascent).roundToInt()
+            for (idx in 1 until 95) {
+                val ch = (idx + 32).toChar().toString()
+                val col = idx % cols
+                val row = idx / cols
+                val charW = fm.stringWidth(ch)
+                val x = col * cellW + ((cellW - charW) / 2f).roundToInt()
+                val y = row * cellH + baselineInCell
+                g.drawString(ch, x, y)
+            }
+        } finally {
+            g.dispose()
+        }
+        return device.createTexture(
+            GfxTextureDesc(
+                width = w,
+                height = h,
+                format = GfxTextureFormat.RGBA8,
+                generateMipmaps = true,
+                clampToEdge = true,
+                linearFilter = true
+            ),
+            toRgba(img, flipY = false)
         )
     }
 

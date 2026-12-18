@@ -3,7 +3,9 @@ package com.adoktl.ui.components
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,6 +23,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -29,6 +33,9 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -39,16 +46,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.adoktl.ui.theme.AdoktlColors
+import com.adoktl.ui.theme.LocalDarkMode
+import com.adoktl.ui.theme.ThemePreset
+import com.adoktl.ui.theme.presetColorScheme
 
-private val CardGroupOuterCorner = 20.dp
+private val CardGroupOuterCorner = 22.dp
 private val CardGroupInnerCorner = 4.dp
-private val CardGroupSpacing = 2.dp
+private val CardGroupSpacing = 3.dp
 
 private data class CardGroupEntry(
     val onClick: (() -> Unit)?,
@@ -239,14 +253,19 @@ private fun CardGroupRow(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val spec = remember { spring<androidx.compose.ui.unit.Dp>(stiffness = Spring.StiffnessMedium) }
+    val cornerSpec = remember { spring<androidx.compose.ui.unit.Dp>(stiffness = Spring.StiffnessMedium) }
+    val scaleSpec = remember { spring<Float>(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium) }
     val topCorner by animateDpAsState(
         targetValue = if (pressed || count == 1 || index == 0) CardGroupOuterCorner else CardGroupInnerCorner,
-        animationSpec = spec
+        animationSpec = cornerSpec
     )
     val bottomCorner by animateDpAsState(
         targetValue = if (pressed || count == 1 || index == count - 1) CardGroupOuterCorner else CardGroupInnerCorner,
-        animationSpec = spec
+        animationSpec = cornerSpec
+    )
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && entry.onClick != null) 0.985f else 1f,
+        animationSpec = scaleSpec
     )
     val bgColor = entry.containerColor ?: AdoktlColors.cardItemColor
 
@@ -268,6 +287,10 @@ private fun CardGroupRow(
         colors = ListItemDefaults.colors(containerColor = bgColor),
         modifier = Modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .clip(RoundedCornerShape(topStart = topCorner, topEnd = topCorner, bottomStart = bottomCorner, bottomEnd = bottomCorner))
             .then(
                 if (entry.onClick != null) {
@@ -323,6 +346,112 @@ private fun CardGroupFormSurface(
             }
             formContent()
         }
+    }
+}
+
+@Composable
+fun <T> ConnectedSegmentedButtons(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    SingleChoiceSegmentedButtonRow(modifier = modifier.fillMaxWidth()) {
+        options.forEachIndexed { idx, (value, label) ->
+            SegmentedButton(
+                selected = value == selected,
+                onClick = { onSelect(value) },
+                shape = SegmentedButtonDefaults.itemShape(index = idx, count = options.size),
+                label = {
+                    Text(
+                        text = label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            )
+        }
+    }
+}
+
+@Composable
+fun PresetThemeSwatch(
+    preset: ThemePreset,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isDark = LocalDarkMode.current
+    val scheme = remember(preset, isDark) { presetColorScheme(preset, isDark) }
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium)
+    )
+    val dotRadiusFactor by animateFloatAsState(
+        targetValue = if (selected) 0.27f else 0.17f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium)
+    )
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Canvas(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .size(50.dp)
+            ) {
+                drawRect(color = scheme.primaryContainer, size = size)
+                drawRect(
+                    color = scheme.secondaryContainer,
+                    size = size,
+                    topLeft = Offset(size.width / 2f, 0f)
+                )
+                drawRect(
+                    color = scheme.tertiaryContainer,
+                    size = size,
+                    topLeft = Offset(size.width / 2f, size.height / 2f)
+                )
+                drawCircle(
+                    color = scheme.primary,
+                    radius = size.minDimension * dotRadiusFactor,
+                    center = Offset(size.width / 2f, size.height / 2f)
+                )
+            }
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = scheme.onPrimary
+                )
+            }
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

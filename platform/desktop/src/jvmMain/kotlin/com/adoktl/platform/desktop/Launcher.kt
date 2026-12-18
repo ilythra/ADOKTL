@@ -42,7 +42,7 @@ fun main() = application {
     ResourcePackManager.initializeIfNeeded()
     val autoLevel = System.getenv("ADOKTL_LEVEL")?.let { File(it) }?.takeIf { it.isFile }
     val envTopmost = System.getenv("ADOKTL_TOPMOST") == "1"
-    val windowState = rememberWindowState(size = DpSize(1120.dp, 760.dp))
+    val windowState = rememberWindowState(size = DpSize(440.dp, 860.dp))
     var hostFrame by remember { mutableStateOf<java.awt.Window?>(null) }
     var isFullscreen by remember { mutableStateOf(false) }
     var lastToggleNanos by remember { mutableStateOf(0L) }

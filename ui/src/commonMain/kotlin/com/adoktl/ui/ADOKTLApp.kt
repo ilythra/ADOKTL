@@ -1,8 +1,16 @@
 package com.adoktl.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
@@ -152,65 +160,121 @@ fun ADOKTLApp(
                 color = MaterialTheme.colorScheme.background
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    if (!resourceState.isReady) {
-                        ResourceSetupScreen(
-                            languageSetting = appSettings.language,
-                            onLanguageChange = { appSettings = appSettings.copy(language = it) },
-                            onRequestImportResource = { controller ->
-                                onPickResourceFile?.invoke { selectedPath ->
-                                    controller.importLocalFile(selectedPath, strings.resourceInvalidError)
-                                }
-                            }
-                        )
-                    } else {
-                        when (val screen = currentScreen) {
-                            is Screen.Welcome -> WelcomeScreen(
-                                onOpenLevel = openLevelAction,
-                                onOpenSettings = { setShowSettings(true) },
-                                onRecentLevel = { key ->
-                                    val found = recentResults.firstOrNull { recentKey(it) == key }
-                                    if (found != null) {
-                                        openPickedLevel(found)
-                                    }
-                                },
-                                recentFiles = recentResults.map { recentKey(it) }
-                            )
-
-                            is Screen.LevelSelect -> LevelSelectScreen(
-                                onBack = { currentScreen = Screen.Welcome },
-                                onFileSelected = { result -> openPickedLevel(result) },
-                                filePickerButton = filePickerButton
-                            )
-
-                            is Screen.Game -> {
-                                gameControls.onBack = { currentScreen = Screen.Welcome }
-                                GameScreen(
-                                    levelPath = screen.title.ifEmpty { strings.unknownLevel },
-                                    onBack = { currentScreen = Screen.Welcome },
-                                    controls = gameControls,
-                                    gameView = {
-                                        gameViewFactory(screen.levelJson, screen.baseUri, screen.filePath, screen.archiveEntry, gameControls)
-                                    }
-                                )
-                            }
-                        }
-
-                        AnimatedVisibility(
-                            visible = showSettings,
-                            enter = fadeIn(),
-                            exit = fadeOut()
-                        ) {
-                            SettingsScreen(
-                                settings = appSettings,
-                                onUpdateSettings = { updated -> appSettings = updated },
+                    AnimatedContent(
+                        targetState = resourceState.isReady,
+                        transitionSpec = {
+                            (fadeIn(tween(240)) + scaleIn(initialScale = 0.97f, animationSpec = tween(240))) togetherWith
+                                fadeOut(tween(180))
+                        },
+                        label = "ResourceGateTransition"
+                    ) { isReady ->
+                        if (!isReady) {
+                            ResourceSetupScreen(
+                                languageSetting = appSettings.language,
+                                onLanguageChange = { appSettings = appSettings.copy(language = it) },
                                 onRequestImportResource = { controller ->
                                     onPickResourceFile?.invoke { selectedPath ->
                                         controller.importLocalFile(selectedPath, strings.resourceInvalidError)
                                     }
-                                },
-                                onBack = { setShowSettings(false) }
+                                }
                             )
+                        } else {
+                            AnimatedContent(
+                                targetState = currentScreen,
+                                contentKey = { screen ->
+                                    when (screen) {
+                                        is Screen.Welcome -> "welcome"
+                                        is Screen.LevelSelect -> "level_select"
+                                        is Screen.Game -> "game:${screen.filePath ?: ""}:${screen.archiveEntry ?: ""}:${screen.title}"
+                                    }
+                                },
+                                transitionSpec = {
+                                    val depth: (Screen) -> Int = {
+                                        when (it) {
+                                            is Screen.Welcome -> 0
+                                            is Screen.LevelSelect -> 1
+                                            is Screen.Game -> 2
+                                        }
+                                    }
+                                    val forward = depth(targetState) >= depth(initialState)
+                                    if (forward) {
+                                        (slideInHorizontally(
+                                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+                                            initialOffsetX = { (it * 0.25f).toInt() }
+                                        ) + fadeIn(tween(240)) + scaleIn(initialScale = 0.96f, animationSpec = tween(240))) togetherWith
+                                            (slideOutHorizontally(
+                                                animationSpec = tween(200),
+                                                targetOffsetX = { -(it * 0.14f).toInt() }
+                                            ) + fadeOut(tween(180)))
+                                    } else {
+                                        (slideInHorizontally(
+                                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+                                            initialOffsetX = { -(it * 0.20f).toInt() }
+                                        ) + fadeIn(tween(240))) togetherWith
+                                            (slideOutHorizontally(
+                                                animationSpec = tween(220),
+                                                targetOffsetX = { (it * 0.25f).toInt() }
+                                            ) + fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = tween(180)))
+                                    }
+                                },
+                                label = "MainScreenTransition"
+                            ) { screen ->
+                                when (screen) {
+                                    is Screen.Welcome -> WelcomeScreen(
+                                        onOpenLevel = openLevelAction,
+                                        onOpenSettings = { setShowSettings(true) },
+                                        onRecentLevel = { key ->
+                                            val found = recentResults.firstOrNull { recentKey(it) == key }
+                                            if (found != null) {
+                                                openPickedLevel(found)
+                                            }
+                                        },
+                                        recentFiles = recentResults.map { recentKey(it) }
+                                    )
+
+                                    is Screen.LevelSelect -> LevelSelectScreen(
+                                        onBack = { currentScreen = Screen.Welcome },
+                                        onFileSelected = { result -> openPickedLevel(result) },
+                                        filePickerButton = filePickerButton
+                                    )
+
+                                    is Screen.Game -> {
+                                        gameControls.onBack = { currentScreen = Screen.Welcome }
+                                        GameScreen(
+                                            levelPath = screen.title.ifEmpty { strings.unknownLevel },
+                                            onBack = { currentScreen = Screen.Welcome },
+                                            controls = gameControls,
+                                            gameView = {
+                                                gameViewFactory(screen.levelJson, screen.baseUri, screen.filePath, screen.archiveEntry, gameControls)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                         }
+                    }
+
+                    AnimatedVisibility(
+                        visible = resourceState.isReady && showSettings,
+                        enter = slideInHorizontally(
+                            animationSpec = spring(dampingRatio = 0.9f, stiffness = 440f),
+                            initialOffsetX = { (it * 0.35f).toInt() }
+                        ) + fadeIn(tween(220)),
+                        exit = slideOutHorizontally(
+                            animationSpec = tween(200),
+                            targetOffsetX = { (it * 0.35f).toInt() }
+                        ) + fadeOut(tween(180))
+                    ) {
+                        SettingsScreen(
+                            settings = appSettings,
+                            onUpdateSettings = { updated -> appSettings = updated },
+                            onRequestImportResource = { controller ->
+                                onPickResourceFile?.invoke { selectedPath ->
+                                    controller.importLocalFile(selectedPath, strings.resourceInvalidError)
+                                }
+                            },
+                            onBack = { setShowSettings(false) }
+                        )
                     }
 
                     ZipLevelSelectDialog(

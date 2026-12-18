@@ -47,7 +47,6 @@ import com.adoktl.settings.AppSettings
 import com.adoktl.ui.LevelLoadingDialog
 import com.adoktl.ui.TexturePromptChoice
 import com.adoktl.ui.TimelinePanel
-import com.adoktl.ui.TopViewportHud
 import java.awt.BorderLayout
 import javax.swing.JPanel
 
@@ -133,18 +132,6 @@ fun GameViewport(
                 }
             }
     ) {
-        if (!isFullscreen) {
-            // Top HUD Strip: sits cleanly above heavyweight AWT SwingPanel so Compose pills never get occluded
-            TopViewportHud(
-                hud = hudState,
-                ready = session.ready,
-                showDetailedStats = appSettings.showStats,
-                onResetCamera = { session.resetPreviewCamera() }
-            )
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        }
-
         // Center GL Viewport: stays mounted at 1dp (black corner) during final GPU upload/warm-up
         // so LevelLoadingDialog stays visible until every texture & shader is ready (zero white screen).
         Box(

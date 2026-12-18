@@ -1,5 +1,10 @@
 package com.adoktl.ui
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,8 +40,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,12 +83,24 @@ fun WelcomeScreen(
                     )
                 },
                 actions = {
+                    val badgeInteraction = remember { MutableInteractionSource() }
+                    val badgePressed by badgeInteraction.collectIsPressedAsState()
+                    val badgeScale by animateFloatAsState(
+                        targetValue = if (badgePressed) 0.94f else 1f,
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)
+                    )
                     Surface(
                         onClick = onOpenSettings,
+                        interactionSource = badgeInteraction,
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(end = 4.dp)
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .graphicsLayer {
+                                scaleX = badgeScale
+                                scaleY = badgeScale
+                            }
                     ) {
                         Text(
                             text = BuildVersion.DISPLAY_VERSION,
@@ -167,12 +186,23 @@ fun WelcomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                val ctaInteraction = remember { MutableInteractionSource() }
+                                val ctaPressed by ctaInteraction.collectIsPressedAsState()
+                                val ctaScale by animateFloatAsState(
+                                    targetValue = if (ctaPressed) 0.97f else 1f,
+                                    animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)
+                                )
                                 Button(
                                     onClick = onOpenLevel,
+                                    interactionSource = ctaInteraction,
                                     shape = CircleShape,
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(50.dp)
+                                        .graphicsLayer {
+                                            scaleX = ctaScale
+                                            scaleY = ctaScale
+                                        }
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.FolderOpen,

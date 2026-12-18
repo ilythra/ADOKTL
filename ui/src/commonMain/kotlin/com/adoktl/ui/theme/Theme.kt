@@ -17,8 +17,8 @@ import androidx.compose.ui.unit.dp
 val LocalDarkMode = compositionLocalOf { true }
 
 val ADOKTLShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
     medium = RoundedCornerShape(16.dp),
     large = RoundedCornerShape(22.dp),
     extraLarge = RoundedCornerShape(28.dp)
@@ -34,7 +34,7 @@ object AdoktlColors {
 
     val cardItemColor: Color
         @Composable get() = if (LocalDarkMode.current) {
-            MaterialTheme.colorScheme.surfaceContainerLow
+            MaterialTheme.colorScheme.surfaceContainer
         } else {
             MaterialTheme.colorScheme.surfaceContainerLowest
         }
@@ -43,7 +43,7 @@ object AdoktlColors {
     val topBarColors: TopAppBarColors
         @Composable get() = TopAppBarDefaults.topAppBarColors(
             containerColor = pageContainerColor,
-            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
+            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh
         )
 }
 
@@ -69,7 +69,8 @@ fun ADOKTLTheme(
                 background = Color.Black,
                 surface = Color.Black,
                 surfaceContainerLowest = Color.Black,
-                surfaceContainerLow = Color(0xFF0D0E11)
+                surfaceContainerLow = Color(0xFF0E1013),
+                surfaceContainer = Color(0xFF15181C)
             )
         } else {
             baseScheme

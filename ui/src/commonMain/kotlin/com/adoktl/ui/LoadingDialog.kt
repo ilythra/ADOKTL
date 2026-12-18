@@ -2,7 +2,19 @@ package com.adoktl.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -47,6 +59,7 @@ data class LevelLoadState(
     val texturePrompt: TextureCompressionPrompt? = null
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LevelLoadingDialog(
     state: LevelLoadState,
@@ -145,19 +158,19 @@ fun LevelLoadingDialog(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             TextButton(onClick = { onTexturePromptChoice(TexturePromptChoice.CANCEL) }) {
-                                Text(strings.cancel)
+                                Text(strings.cancel, maxLines = 1, softWrap = false)
                             }
                             OutlinedButton(onClick = { onTexturePromptChoice(TexturePromptChoice.KEEP_ORIGINAL) }) {
-                                Text(strings.vramKeepOriginal)
+                                Text(strings.vramKeepOriginal, maxLines = 1, softWrap = false)
                             }
                             Button(onClick = { onTexturePromptChoice(TexturePromptChoice.COMPRESS) }) {
-                                Text(strings.vramCompressContinue)
+                                Text(strings.vramCompressContinue, maxLines = 1, softWrap = false)
                             }
                         }
                     } else {
