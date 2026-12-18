@@ -678,26 +678,24 @@ class AndroidLevelSession(
             PlayState.DEAD -> "FAIL"
         }
         val modeTag = if (p.manualMode) "MANUAL" else "AUTO"
-        val line1 = if (appSettings.showStats) {
-            "$fpsInt FPS  ${msTenths}ms  |  $stateTag  |  $modeTag"
-        } else {
-            "$fpsInt FPS  |  $stateTag  |  $modeTag"
-        }
+        val fpsLine = if (appSettings.showStats) "$fpsInt FPS (${msTenths}ms)" else "$fpsInt FPS"
+        val stateLine = "$stateTag / $modeTag"
 
         val bpmRounded = (p.chart.tileBPM.getOrElse(safeTile) { 100.0 } * 10.0).roundToInt() / 10.0
         val planets = p.chart.tileNumPlanets.getOrElse(safeTile) { 2 }
-        val planetTag = if (planets > 2) "  |  ${planets}P" else ""
-        val line2 = "$bpmRounded BPM  |  ${p.currentTile}/$count$planetTag"
+        val planetTag = if (planets > 2) " (${planets}P)" else ""
 
-        val lines = ArrayList<HudOverlayLine>(3)
+        val lines = ArrayList<HudOverlayLine>(5)
         val stateColor = when (p.state) {
             PlayState.PLAYING -> 0xCCE8F7FF.toInt()
             PlayState.PAUSED -> 0xCCFFE6B0.toInt()
             PlayState.DEAD -> 0xCCFFB4AB.toInt()
             else -> 0xCCE0ECFF.toInt()
         }
-        lines.add(HudOverlayLine(text = line1, colorArgb = stateColor, scale = 1.0f))
-        lines.add(HudOverlayLine(text = line2, colorArgb = 0xBFE2E8F0.toInt(), scale = 0.88f))
+        lines.add(HudOverlayLine(text = fpsLine, colorArgb = stateColor, scale = 1.0f))
+        lines.add(HudOverlayLine(text = stateLine, colorArgb = stateColor, scale = 0.92f))
+        lines.add(HudOverlayLine(text = "$bpmRounded BPM", colorArgb = 0xBFE2E8F0.toInt(), scale = 0.90f))
+        lines.add(HudOverlayLine(text = "Tile ${p.currentTile}/$count$planetTag", colorArgb = 0xBFE2E8F0.toInt(), scale = 0.90f))
         if (p.manualMode && (p.combo > 0 || p.judgement != null)) {
             val judg = p.judgement
             val judgStr = judg?.let { " (${it.name.replace('_', ' ')})" } ?: ""
@@ -705,7 +703,7 @@ class AndroidLevelSession(
                 HudOverlayLine(
                     text = "Combo ${p.combo}$judgStr",
                     colorArgb = 0xCC99F6E4.toInt(),
-                    scale = 0.86f
+                    scale = 0.90f
                 )
             )
         }

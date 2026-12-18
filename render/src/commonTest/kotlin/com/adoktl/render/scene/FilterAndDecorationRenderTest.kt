@@ -271,20 +271,24 @@ class FilterAndDecorationRenderTest {
 
     @Test
     fun hudFontScalesInsideNarrowLetterboxedViewportWidth() {
-        val text = "60 FPS  16.7ms  |  PLAY  |  AUTO"
+        val text = "60 FPS (16.7ms)\nPLAY / AUTO"
         val hud = HudOverlayState(
             visible = true,
             lines = listOf(
                 HudOverlayLine(text),
-                HudOverlayLine("680.0 BPM  |  2760/3674", scale = 0.86f)
+                HudOverlayLine("680.0 BPM", scale = 0.90f),
+                HudOverlayLine("Tile 2760/3674", scale = 0.90f)
             )
         )
-        val charAspect = 0.7f
+        val charAspect = 48f / 72f
+        val fontH1080 = computeHudFontHeightPx(1920, 1080, hud, charAspect)
+        assertTrue(fontH1080 <= 18f, "1080p HUD font should stay compact (<=18px), got $fontH1080")
+
         val width = 440
         val height = 248
         val fontH = computeHudFontHeightPx(width, height, hud, charAspect)
-        val marginX = (fontH * 0.6f).coerceIn(6f, 22f)
-        val lineWidth = text.length * fontH * charAspect * 0.88f
-        assertTrue(marginX * 2f + lineWidth <= width.toFloat(), "HUD width ${marginX * 2f + lineWidth} exceeded $width")
+        val marginX = (fontH * 0.55f).coerceIn(6f, 12f)
+        val maxSublineWidth = text.split('\n').maxOf { it.length } * fontH * charAspect * 0.72f
+        assertTrue(marginX * 2f + maxSublineWidth <= width.toFloat(), "HUD width ${marginX * 2f + maxSublineWidth} exceeded $width")
     }
 }

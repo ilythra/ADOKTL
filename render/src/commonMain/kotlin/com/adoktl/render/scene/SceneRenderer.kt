@@ -360,9 +360,9 @@ class SceneRenderer(private val device: GfxDevice) {
         val rows = max(1, assets.hudFontRows)
 
         val fontH = computeHudFontHeightPx(viewportWidth, viewportHeight, hud, assets.hudCharAspect)
-        val marginX = if (hud.marginLeftPx > 0f) hud.marginLeftPx else (fontH * 0.6f).coerceIn(6f, 22f)
-        var cursorY = if (hud.marginTopPx > 0f) hud.marginTopPx else (fontH * 0.48f).coerceIn(5f, 20f)
-        val shadowOffset = (fontH * 0.065f).coerceIn(1.0f, 2.8f)
+        val marginX = if (hud.marginLeftPx > 0f) hud.marginLeftPx else (fontH * 0.55f).coerceIn(6f, 12f)
+        var cursorY = if (hud.marginTopPx > 0f) hud.marginTopPx else (fontH * 0.45f).coerceIn(5f, 10f)
+        val shadowOffset = (fontH * 0.065f).coerceIn(1.0f, 2.2f)
 
         hudVertices.clear()
         hudIndices.clear()
@@ -371,13 +371,10 @@ class SceneRenderer(private val device: GfxDevice) {
         val vInset = 0.4f / max(1, fontTex.height)
 
         for (line in hud.lines) {
-            if (line.text.isEmpty()) {
-                cursorY += fontH * line.scale * 1.18f
-                continue
-            }
             val charH = fontH * line.scale
             val charW = charH * assets.hudCharAspect
-            val stepX = charW * 0.88f
+            val stepX = charW * 0.72f
+            val spaceStepX = stepX * 0.72f
 
             val a = ((line.colorArgb ushr 24) and 0xFF) / 255f
             val r = ((line.colorArgb shr 16) and 0xFF) / 255f
@@ -385,45 +382,51 @@ class SceneRenderer(private val device: GfxDevice) {
             val b = (line.colorArgb and 0xFF) / 255f
             val shadowAlpha = (a * 0.78f).coerceIn(0f, 1f)
 
-            for (pass in 0..1) {
-                val ox = if (pass == 0) shadowOffset else 0f
-                val oy = if (pass == 0) shadowOffset else 0f
-                val pr = if (pass == 0) 0.02f else r
-                val pg = if (pass == 0) 0.03f else g
-                val pb = if (pass == 0) 0.05f else b
-                val pa = if (pass == 0) shadowAlpha else a
-
-                var x = marginX + ox
-                val y = cursorY + oy
-                for (i in line.text.indices) {
-                    val code = line.text[i].code
-                    if (code == 32) {
-                        x += stepX
-                        continue
-                    }
-                    val glyph = if (code in 33..126) code - 32 else ('?'.code - 32)
-                    val col = glyph % cols
-                    val row = glyph / cols
-                    if (row >= rows) {
-                        x += stepX
-                        continue
-                    }
-                    val u0 = col.toFloat() / cols + uInset
-                    val u1 = (col + 1).toFloat() / cols - uInset
-                    val v0 = row.toFloat() / rows + vInset
-                    val v1 = (row + 1).toFloat() / rows - vInset
-
-                    val base = hudVertices.size / 8
-                    appendHudVertex(x, y, u0, v0, pr, pg, pb, pa)
-                    appendHudVertex(x + charW, y, u1, v0, pr, pg, pb, pa)
-                    appendHudVertex(x + charW, y + charH, u1, v1, pr, pg, pb, pa)
-                    appendHudVertex(x, y + charH, u0, v1, pr, pg, pb, pa)
-                    hudIndices.add(base); hudIndices.add(base + 1); hudIndices.add(base + 2)
-                    hudIndices.add(base); hudIndices.add(base + 2); hudIndices.add(base + 3)
-                    x += stepX
+            for (subline in line.text.split('\n')) {
+                if (subline.isEmpty()) {
+                    cursorY += charH * 1.18f
+                    continue
                 }
+                for (pass in 0..1) {
+                    val ox = if (pass == 0) shadowOffset else 0f
+                    val oy = if (pass == 0) shadowOffset else 0f
+                    val pr = if (pass == 0) 0.02f else r
+                    val pg = if (pass == 0) 0.03f else g
+                    val pb = if (pass == 0) 0.05f else b
+                    val pa = if (pass == 0) shadowAlpha else a
+
+                    var x = marginX + ox
+                    val y = cursorY + oy
+                    for (i in subline.indices) {
+                        val code = subline[i].code
+                        if (code == 32) {
+                            x += spaceStepX
+                            continue
+                        }
+                        val glyph = if (code in 33..126) code - 32 else ('?'.code - 32)
+                        val col = glyph % cols
+                        val row = glyph / cols
+                        if (row >= rows) {
+                            x += stepX
+                            continue
+                        }
+                        val u0 = col.toFloat() / cols + uInset
+                        val u1 = (col + 1).toFloat() / cols - uInset
+                        val v0 = row.toFloat() / rows + vInset
+                        val v1 = (row + 1).toFloat() / rows - vInset
+
+                        val base = hudVertices.size / 8
+                        appendHudVertex(x, y, u0, v0, pr, pg, pb, pa)
+                        appendHudVertex(x + charW, y, u1, v0, pr, pg, pb, pa)
+                        appendHudVertex(x + charW, y + charH, u1, v1, pr, pg, pb, pa)
+                        appendHudVertex(x, y + charH, u0, v1, pr, pg, pb, pa)
+                        hudIndices.add(base); hudIndices.add(base + 1); hudIndices.add(base + 2)
+                        hudIndices.add(base); hudIndices.add(base + 2); hudIndices.add(base + 3)
+                        x += stepX
+                    }
+                }
+                cursorY += charH * 1.18f
             }
-            cursorY += charH * 1.24f
         }
 
         if (hudIndices.size == 0 || hudVertices.size == 0) return
@@ -2335,13 +2338,15 @@ internal fun computeHudFontHeightPx(
     charAspect: Float
 ): Float {
     if (hud.baseFontHeightPx > 1f) return hud.baseFontHeightPx
-    var fontH = (viewportHeight * 0.044f).coerceIn(11f, 34f)
-    val marginX = if (hud.marginLeftPx > 0f) hud.marginLeftPx else (fontH * 0.6f).coerceIn(6f, 22f)
+    var fontH = (viewportHeight * 0.018f).coerceIn(11f, 18f)
+    val marginX = if (hud.marginLeftPx > 0f) hud.marginLeftPx else (fontH * 0.55f).coerceIn(6f, 12f)
     var maxSpanPerPx = 0f
     for (line in hud.lines) {
-        if (line.text.isEmpty()) continue
-        val span = (line.text.length * 0.88f + 0.15f) * line.scale * charAspect
-        if (span > maxSpanPerPx) maxSpanPerPx = span
+        for (subline in line.text.split('\n')) {
+            if (subline.isEmpty()) continue
+            val span = (subline.length * 0.72f + 0.25f) * line.scale * charAspect
+            if (span > maxSpanPerPx) maxSpanPerPx = span
+        }
     }
     if (maxSpanPerPx > 0f && marginX * 2f + maxSpanPerPx * fontH > viewportWidth.toFloat()) {
         val availW = (viewportWidth.toFloat() - marginX * 2f).coerceAtLeast(32f)
