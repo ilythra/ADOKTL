@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Alone Dance of Kotlin</string>
+    <string name="app_title">Alone Dance of Kotlin</string>
+
+    <!-- 启动必需：资源文件引导与基础提示 -->
+    <string name="resource_missing_title">需要资源文件</string>
+    <string name="resource_missing_message">ADOKTL 需要一些资源文件才能正常工作。</string>
+    <string name="resource_what_is_this">这是什么</string>
+    <string name="resource_import">导入</string>
+    <string name="resource_download">下载</string>
+    <string name="resource_download_title">下载资源文件</string>
+    <string name="resource_download_url_label">资源文件链接 (.adoktl.xz)</string>
+    <string name="resource_download_url_hint">已自动填入当前版本在 GitHub Release 的资源文件链接，可自行修改为镜像地址。</string>
+    <string name="resource_downloading">正在下载资源文件…</string>
+    <string name="resource_installing">正在校验并安装资源文件…</string>
+    <string name="resource_download_progress">%1$s / %2$s MB</string>
+    <string name="resource_install_success">资源文件安装完成。</string>
+    <string name="resource_invalid_error">无效或损坏的 .adoktl.xz 资源文件。</string>
+    <string name="resource_download_failed">资源文件下载失败：%1$s</string>
+    <string name="resource_file_picker_title">选择 .adoktl.xz 资源文件</string>
+
+    <!-- 最小通用操作与语言切换 -->
+    <string name="settings">设置</string>
+    <string name="language_label">界面语言</string>
+    <string name="lang_auto">跟随系统</string>
+    <string name="lang_english">English</string>
+    <string name="lang_chinese">简体中文</string>
+    <string name="back">返回</string>
+    <string name="cancel">取消</string>
+    <string name="confirm">确认</string>
+    <string name="close">关闭</string>
+    <string name="dismiss">关闭</string>
+    <string name="unknown_error">未知错误</string>
+</resources>

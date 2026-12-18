@@ -1,12 +1,46 @@
-import java.io.FileOutputStream
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.compose.multiplatform)
     alias(libs.plugins.compose.compiler)
+}
+
+val rawVersionInput = (project.findProperty("adoktl.version") as String?)
+    ?: System.getenv("ADOKTL_VERSION_TAG")
+    ?: rootProject.version.toString()
+val variantInput = (project.findProperty("adoktl.variant") as String?)
+    ?: System.getenv("ADOKTL_VARIANT")
+    ?: "full"
+val useAssetPack = ((project.findProperty("adoktl.androidAssetPack") as String?)
+    ?: System.getenv("ADOKTL_ANDROID_ASSET_PACK"))
+    .equals("true", ignoreCase = true)
+
+val parsedVersion = AdoktlPackaging.parseVersion(rawVersionInput, variantInput)
+val isFullVariant = parsedVersion.variant == "full"
+
+val generatedSharedResDir = layout.buildDirectory.dir("generated/adoktlSharedRes")
+val generatedBundledAssetsDir = layout.buildDirectory.dir("generated/adoktlBundledAssets")
+
+val syncAndroidI18nRes by tasks.registering {
+    val bootstrapDir = rootProject.file("shared-i18n/bootstrap")
+    val fullDir = if (isFullVariant) rootProject.file("shared-i18n/full") else null
+    val outDir = generatedSharedResDir
+    inputs.dir(bootstrapDir)
+    if (fullDir != null) inputs.dir(fullDir)
+    inputs.property("isFull", isFullVariant)
+    outputs.dir(outDir)
+    doLast {
+        AdoktlPackaging.syncAndroidStringsRes(bootstrapDir, fullDir, outDir.get().asFile)
+    }
+}
+
+val syncBundledAssets by tasks.registering(Sync::class) {
+    into(generatedBundledAssetsDir)
+    if (isFullVariant && !useAssetPack) {
+        val packTask = project(":core").tasks.named("buildResourcePack")
+        dependsOn(packTask)
+        from(packTask.map { it.outputs.files.singleFile })
+    }
 }
 
 kotlin {
@@ -35,12 +69,6 @@ android {
     namespace = "com.adoktl.android"
     compileSdk = 35
 
-    val envVersionName = (System.getenv("ADOKTL_VERSION_NAME")
-        ?: (project.findProperty("adoktl.versionName") as String?))
-        ?.trim()
-        ?.removePrefix("v")
-        ?.takeIf { it.isNotBlank() }
-        ?: "1.0.0"
     val envVersionCode = (System.getenv("ADOKTL_VERSION_CODE")
         ?: (project.findProperty("adoktl.versionCode") as String?))
         ?.toIntOrNull()
@@ -71,7 +99,17 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = envVersionCode
-        versionName = envVersionName
+        versionName = parsedVersion.displayVersion
+    }
+
+    if (useAssetPack) {
+        assetPacks += listOf(":platform:android:assetpack")
+    }
+
+    bundle {
+        abi { enableSplit = true }
+        language { enableSplit = true }
+        density { enableSplit = false }
     }
 
     signingConfigs {
@@ -108,7 +146,8 @@ android {
 
     sourceSets {
         getByName("main") {
-            assets.srcDirs("../../desktop/src/jvmMain/resources")
+            res.srcDir(syncAndroidI18nRes)
+            assets.srcDir(syncBundledAssets)
         }
     }
 
@@ -116,84 +155,5 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
-    }
-}
-
-tasks.register<Copy>("packageReleaseXapk") {
-    group = "build"
-    description = "Packages release APK as xapk (sideload format)"
-
-    dependsOn("assembleRelease")
-
-    val appVersionName = android.defaultConfig.versionName ?: "1.0.0"
-    val appVersionCode = android.defaultConfig.versionCode ?: 1
-    val buildDir = layout.buildDirectory.get().asFile
-    val releaseApkDir = file("${buildDir}/outputs/apk/release")
-    val outDir = file("${buildDir}/outputs/xapk")
-
-    outputs.dir(outDir)
-
-    from(outDir) { exclude("*.apk", "*.xapk", "manifest.json") }
-
-    from(releaseApkDir) {
-        include("*.apk")
-        exclude("*-unsigned.apk")
-        rename { "app.apk" }
-    }
-
-    doFirst {
-        val manifest = """
-            {
-              "app_name": "ADOKTL",
-              "package_name": "com.adoktl.android",
-              "version_name": "${appVersionName}",
-              "version_code": ${appVersionCode},
-              "min_sdk_version": 26,
-              "target_sdk_version": 35,
-              "split_config": [],
-              "expansion": []
-            }
-        """.trimIndent()
-        outDir.mkdirs()
-        file("$outDir/manifest.json").writeText(manifest)
-    }
-
-    doLast {
-        val apkFile = releaseApkDir.listFiles()
-            ?.firstOrNull { it.extension == "apk" && !it.name.endsWith("-unsigned.apk") }
-            ?: releaseApkDir.listFiles()?.firstOrNull { it.extension == "apk" }
-            ?: error("No release APK found in $releaseApkDir")
-        val xapkFile = file("${outDir}/${project.name}-${appVersionName}.xapk")
-        val manifestBytes = file("${outDir}/manifest.json").readBytes()
-        val apkBytes = apkFile.readBytes()
-
-        ZipOutputStream(FileOutputStream(xapkFile)).use { zos ->
-            zos.putNextEntry(ZipEntry("manifest.json"))
-            zos.write(manifestBytes)
-            zos.closeEntry()
-
-            zos.putNextEntry(ZipEntry("app.apk"))
-            zos.write(apkBytes)
-            zos.closeEntry()
-        }
-
-        file("${outDir}/manifest.json").delete()
-        println("XAPK written to: $xapkFile")
-    }
-}
-
-tasks.register<Zip>("packageDebugApks") {
-    group = "build"
-    description = "Packages all debug APKs into apks archive (multi-ABI)"
-
-    dependsOn("assembleDebug")
-
-    val appVersionName = "1.0.0"
-
-    archiveFileName.set("${project.name}-${appVersionName}-debug.apks")
-    destinationDirectory.set(layout.buildDirectory.dir("outputs/apks"))
-
-    from(layout.buildDirectory.dir("outputs/apk/debug")) {
-        include("**/*.apk")
     }
 }

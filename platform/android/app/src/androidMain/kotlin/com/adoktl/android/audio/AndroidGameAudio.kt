@@ -9,6 +9,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import com.adoktl.audio.PcmMixer
 import com.adoktl.play.HitSoundEvent
+import com.adoktl.resources.ResourcePackManager
 import com.adoktl.util.DebugLog
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -186,11 +187,11 @@ class AndroidGameAudio {
         for (name in PcmMixer.BUNDLED_HITSOUNDS) {
             if (soundPcmCache.containsKey(name)) continue
             try {
-                assets.open("sounds/$name.wav").use { stream ->
-                    val pcm = PcmMixer.decodeWavPcmOrNull(stream.readBytes(), 1.0)
-                    if (pcm != null && pcm.isNotEmpty()) {
-                        soundPcmCache[name] = pcm
-                    }
+                val bytes = ResourcePackManager.openAssetBytes("sounds/$name.wav")
+                    ?: assets.open("sounds/$name.wav").use { it.readBytes() }
+                val pcm = PcmMixer.decodeWavPcmOrNull(bytes, 1.0)
+                if (pcm != null && pcm.isNotEmpty()) {
+                    soundPcmCache[name] = pcm
                 }
             } catch (e: Exception) {
                 DebugLog.log("Failed to load bundled hitsound $name: ${e.message}")

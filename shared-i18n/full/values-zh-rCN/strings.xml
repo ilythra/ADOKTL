@@ -1,0 +1,188 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 主界面与工作区 -->
+    <string name="open_level">打开谱面</string>
+    <string name="welcome_subtitle">专业的谱面播放器</string>
+    <string name="recent_charts">最近打开的谱面</string>
+    <string name="recent_charts_empty">暂无最近打开的谱面，点击上方打开 .adofai、.zip 或 .ilytx 文件。</string>
+    <string name="open_level_subtitle">支持 .adofai、.zip 压缩包及 .ilytx 谱面归档</string>
+    <string name="resource_badge_bundled">内置资源</string>
+    <string name="resource_badge_external">已加载外置资源文件</string>
+
+    <!-- 选择谱面 -->
+    <string name="select_level_title">选择谱面</string>
+    <string name="choose_adofai_prompt">选择一个 ADOFAI 谱面文件</string>
+    <string name="pick_adofai_hint">请选择 .adofai、.zip 或 .ilytx 谱面文件以开始预览与游玩</string>
+    <string name="levels_found_count">共找到 %1$d 个谱面</string>
+    <string name="choose_another_file">选择其他文件</string>
+
+    <!-- 播放界面与顶栏 -->
+    <string name="unknown_level">未知谱面</string>
+    <string name="open_another_level">打开其他谱面</string>
+    <string name="show_timeline">显示时间轴</string>
+    <string name="hide_timeline">隐藏时间轴（纯净播放 / 录制）</string>
+    <string name="collapse_timeline">折叠时间轴</string>
+    <string name="expand_timeline">展开时间轴</string>
+    <string name="fullscreen">全屏 (F11 / Alt+Enter)</string>
+    <string name="exit_fullscreen">退出全屏 (F11 / Esc)</string>
+
+    <!-- 视口 HUD -->
+    <string name="state_preview">自由预览</string>
+    <string name="state_playing">播放中</string>
+    <string name="state_paused">已暂停</string>
+    <string name="state_finished">已完成</string>
+    <string name="state_dead">失败</string>
+    <string name="fps_unit">FPS</string>
+    <string name="bpm_unit">BPM</string>
+    <string name="multi_planet_badge">%1$d 星球</string>
+    <string name="tile_counter">第 %1$d/%2$d 砖</string>
+    <string name="preview_hint">拖拽平移 · 滚轮缩放 · 空格开始播放</string>
+    <string name="reset_camera">重置视角</string>
+    <string name="judge_perfect">完美</string>
+    <string name="judge_early_perfect">快完美</string>
+    <string name="judge_late_perfect">慢完美</string>
+    <string name="judge_early">过快</string>
+    <string name="judge_late">过慢</string>
+    <string name="judge_too_early">太快了</string>
+    <string name="judge_missed">漏击</string>
+    <string name="judge_fail">失误</string>
+    <string name="judge_auto">自动</string>
+
+    <!-- 备用视图与结算 -->
+    <string name="tap_or_space_to_start">点击屏幕或按空格键开始</string>
+    <string name="level_complete">谱面完成！</string>
+    <string name="score_label">得分：%1$d</string>
+    <string name="max_combo_label">最大连击：%1$d</string>
+
+    <!-- 加载弹窗 -->
+    <string name="loading_level">正在加载谱面</string>
+    <string name="load_failed">加载失败</string>
+    <string name="preparing">准备中…</string>
+    <string name="progress_label">加载进度</string>
+    <string name="loading_tip">大型谱面解析与打击音预合成可能需要片刻。</string>
+    <string name="stage_preparing">准备中</string>
+    <string name="stage_reading_file">读取谱面文件</string>
+    <string name="stage_inspecting_archive">扫描压缩包结构</string>
+    <string name="stage_extracting_zip">正在解压 ZIP 压缩包</string>
+    <string name="stage_decompressing_ilytx">正在解压 ilytx 谱面</string>
+    <string name="stage_parsing_level">解析谱面数据</string>
+    <string name="stage_building_timeline">构建轨道与时间轴</string>
+    <string name="stage_loading_music">加载音乐文件</string>
+    <string name="stage_loading_hitsounds">加载打击音效</string>
+    <string name="stage_synthesizing_hitsounds">预合成打击音轨</string>
+    <string name="stage_decoding_textures">解码装饰与背景贴图</string>
+    <string name="stage_uploading_textures">上传 GPU 纹理</string>
+    <string name="stage_initializing_preview">初始化预览视口</string>
+    <string name="stage_ready">加载完成</string>
+    <string name="stage_failed">谱面加载失败</string>
+    <string name="stage_waiting_texture_decision">等待纹理压缩确认</string>
+    <string name="vram_warning_title">显存 / 内存可能不足</string>
+    <string name="vram_warning_body_intro">当前谱面包含 %1$d 张贴图（最大 %2$d×%3$d），未压缩需占用约 %4$d MB 显存与内存，继续加载可能因爆内存而崩溃。</string>
+    <string name="vram_warning_mem_both">当前可用显存约 %1$d MB · 可用内存约 %2$d MB。</string>
+    <string name="vram_warning_mem_ram">当前可用内存约 %1$d MB。</string>
+    <string name="vram_warning_compress_tip">将超大纹理限制在 %1$dpx 以内可降至约 %2$d MB，且世界尺寸与排版比例保持不变。</string>
+    <string name="vram_warning_cap_note">注意：存在超过当前显卡最大纹理尺寸限制的贴图，不压缩可能无法显示或直接崩溃。</string>
+    <string name="vram_compress_continue">压缩纹理并继续</string>
+    <string name="vram_keep_original">保持原图加载</string>
+    <string name="detail_no_audio">无音频</string>
+    <string name="detail_tiles">%1$s 块砖</string>
+    <string name="detail_hits">%1$s 拍击</string>
+    <string name="detail_images">%1$s 项资源</string>
+
+    <!-- 时间轴面板 -->
+    <string name="resize_timeline">调整时间轴高度</string>
+    <string name="play">播放</string>
+    <string name="pause">暂停</string>
+    <string name="stop_to_preview">停止并回到预览</string>
+    <string name="previous_tile">上一块砖</string>
+    <string name="next_tile">下一块砖</string>
+    <string name="mode_manual">手动</string>
+    <string name="mode_auto">自动</string>
+    <string name="follow_playhead">跟随</string>
+    <string name="zoom_out">缩小</string>
+    <string name="zoom_fit">适配</string>
+    <string name="zoom_in">放大</string>
+    <string name="lane_time">时间</string>
+    <string name="lane_audio">音频</string>
+    <string name="lane_flow">节奏流</string>
+    <string name="lane_camera">运镜</string>
+    <string name="lane_track">轨道</string>
+    <string name="lane_fx">特效</string>
+
+    <!-- 全屏 Material You 设置页 -->
+    <string name="apply">应用</string>
+    <string name="section_general">外观与常规</string>
+    <string name="color_mode_label">深浅色模式</string>
+    <string name="color_mode_system">跟随系统</string>
+    <string name="color_mode_light">浅色</string>
+    <string name="color_mode_dark">深色</string>
+    <string name="dynamic_color_title">动态取色 (Material You)</string>
+    <string name="dynamic_color_subtitle">随系统壁纸自动配色（Android 12+）</string>
+    <string name="amoled_dark_title">AMOLED 纯黑模式</string>
+    <string name="amoled_dark_subtitle">在深色模式下使用纯黑背景</string>
+    <string name="theme_preset_label">预设主题配色</string>
+    <string name="theme_preset_ocean">海渊蓝</string>
+    <string name="theme_preset_sakura">樱花粉</string>
+    <string name="theme_preset_forest">翡翠绿</string>
+    <string name="theme_preset_amber">琥珀橙</string>
+    <string name="theme_preset_slate">极简石板</string>
+
+    <string name="section_rendering">渲染与性能</string>
+    <string name="renderer_backend">渲染后端</string>
+    <string name="renderer_auto">自动</string>
+    <string name="renderer_opengl">OpenGL</string>
+    <string name="render_pipeline">渲染管线</string>
+    <string name="pipeline_sync">同步</string>
+    <string name="pipeline_async">异步</string>
+    <string name="target_framerate">目标帧率</string>
+    <string name="framerate_auto">自动</string>
+    <string name="framerate_unlimited">无限制</string>
+
+    <string name="section_visual_trail">视觉与拖尾</string>
+    <string name="planet_trail_title">星球拖尾</string>
+    <string name="planet_trail_subtitle">启用适配高 BPM 的平滑发光拖尾</string>
+    <string name="trail_sampling">拖尾采样</string>
+    <string name="trail_sampling_bpm">BPM 自适应</string>
+    <string name="trail_sampling_fixed">固定步长</string>
+    <string name="fps_hud_title">性能监控 HUD</string>
+    <string name="fps_hud_subtitle">在画面上显示实时帧率与单帧耗时</string>
+
+    <string name="section_audio_loading">音频与加载</string>
+    <string name="hitsounds_title">打击音效</string>
+    <string name="hitsounds_subtitle">播放期间触发砖块打击音反馈</string>
+    <string name="ogg_compression_title">OGG 压缩缓存</string>
+    <string name="ogg_compression_subtitle">在内存中解码压缩音频音轨</string>
+    <string name="chart_loader">谱面加载模式</string>
+    <string name="loader_sync">同步</string>
+    <string name="loader_async">异步</string>
+
+    <string name="section_resources">资源文件</string>
+    <string name="resource_status_title">当前资源来源</string>
+    <string name="resource_status_external">外置资源文件（优先级高于内置）</string>
+    <string name="resource_status_bundled">内置资源</string>
+    <string name="resource_status_missing">尚未安装资源文件</string>
+    <string name="resource_clear_override">移除外置资源文件</string>
+    <string name="resource_clear_override_desc">清除外置文件，回退使用内置资源（仅 Full 版可用）</string>
+
+    <string name="section_about">版本与更新</string>
+    <string name="version_title">当前版本</string>
+    <string name="channel_stable">正式版</string>
+    <string name="channel_beta">测试版 (Beta)</string>
+    <string name="channel_alpha">内测版 (Alpha)</string>
+    <string name="variant_full">完整版 (Full)</string>
+    <string name="variant_base">基础版 (Base)</string>
+    <string name="check_updates_title">检查更新</string>
+    <string name="check_updates_idle_beta">Beta 版可获取正式版与 Beta 版更新</string>
+    <string name="check_updates_idle_stable">正式版仅提示正式版更新</string>
+    <string name="check_updates_checking">正在检查 GitHub Release…</string>
+    <string name="check_updates_uptodate">当前已是最新版本</string>
+    <string name="check_updates_available">发现新版本：%1$s</string>
+    <string name="check_updates_open_release">前往发布页</string>
+    <string name="check_updates_failed">检查更新失败：%1$s</string>
+
+    <!-- 压缩包与错误提示 -->
+    <string name="zip_dialog_title">选择压缩包中的谱面</string>
+    <string name="zip_dialog_hint">请选择要从该 ZIP 压缩包中加载的 .adofai 文件。</string>
+    <string name="import_error_title">打开文件失败</string>
+    <string name="zip_no_levels_error">该 ZIP 压缩包内未找到 .adofai 谱面文件。</string>
+</resources>

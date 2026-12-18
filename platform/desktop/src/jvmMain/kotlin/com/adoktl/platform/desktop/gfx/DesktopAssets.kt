@@ -4,6 +4,7 @@ import com.adoktl.render.gfx.GfxDevice
 import com.adoktl.render.gfx.GfxTextureDesc
 import com.adoktl.render.gfx.GfxTextureFormat
 import com.adoktl.render.gfx.SceneAssets
+import com.adoktl.resources.ResourcePackManager
 import org.lwjgl.stb.STBImage
 import org.lwjgl.system.MemoryStack
 import org.lwjgl.system.MemoryUtil
@@ -898,11 +899,16 @@ object DesktopAssets {
     }
 
     private fun readPng(path: String): BufferedImage? {
+        val extBytes = ResourcePackManager.openAssetBytes(path)
+        if (extBytes != null) {
+            return ByteArrayInputStream(extBytes).use { ImageIO.read(it) }
+        }
         val stream = DesktopAssets::class.java.classLoader.getResourceAsStream(path) ?: return null
         return stream.use { ImageIO.read(it) }
     }
 
     private fun readResourceText(path: String): String? {
+        ResourcePackManager.readTextAsset(path)?.let { return it }
         val stream = DesktopAssets::class.java.classLoader.getResourceAsStream(path) ?: return null
         return stream.use { it.readBytes().toString(Charsets.UTF_8) }
     }

@@ -14,3 +14,6 @@ actual fun currentTimeMillis(): Long = memScoped {
     clock_gettime(CLOCK_MONOTONIC, ts.ptr)
     ts.tv_sec * 1000L + ts.tv_nsec / 1_000_000L
 }
+
+actual fun httpGetText(url: String, headers: Map<String, String>): String =
+    error("HTTP update check is only supported on JVM and Android builds")

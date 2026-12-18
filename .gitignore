@@ -11,3 +11,4 @@ build/
 *.p12
 *.b64
 keystore.properties
+platform/android/assetpack/src/main/assets/

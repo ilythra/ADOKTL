@@ -5,6 +5,10 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class AppSettings(
     val language: String = "auto",
+    val colorMode: String = "dark",
+    val dynamicColor: Boolean = true,
+    val themePreset: String = "ocean",
+    val amoledDark: Boolean = false,
     val renderer: String = "auto",
     val renderMethod: String = "sync",
     val showTrail: Boolean = true,

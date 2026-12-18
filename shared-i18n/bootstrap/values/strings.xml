@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Alone Dance of Kotlin</string>
+    <string name="app_title">Alone Dance of Kotlin</string>
+
+    <!-- Bootstrap & Resource Files Gate -->
+    <string name="resource_missing_title">Resource Files Required</string>
+    <string name="resource_missing_message">ADOKTL requires resource files to work properly.</string>
+    <string name="resource_what_is_this">What is this?</string>
+    <string name="resource_import">Import</string>
+    <string name="resource_download">Download</string>
+    <string name="resource_download_title">Download Resource Files</string>
+    <string name="resource_download_url_label">Resource files URL (.adoktl.xz)</string>
+    <string name="resource_download_url_hint">Defaults to the official GitHub Release archive for this version. You can edit the URL to use a mirror.</string>
+    <string name="resource_downloading">Downloading resource files…</string>
+    <string name="resource_installing">Verifying and installing resource files…</string>
+    <string name="resource_download_progress">%1$s / %2$s MB</string>
+    <string name="resource_install_success">Resource files installed.</string>
+    <string name="resource_invalid_error">Invalid or corrupted .adoktl.xz resource file.</string>
+    <string name="resource_download_failed">Failed to download resource files: %1$s</string>
+    <string name="resource_file_picker_title">Select .adoktl.xz Resource File</string>
+
+    <!-- Minimal Shared Actions & Language Switch -->
+    <string name="settings">Settings</string>
+    <string name="language_label">Language</string>
+    <string name="lang_auto">Follow System</string>
+    <string name="lang_english">English</string>
+    <string name="lang_chinese">简体中文</string>
+    <string name="back">Back</string>
+    <string name="cancel">Cancel</string>
+    <string name="confirm">Confirm</string>
+    <string name="close">Close</string>
+    <string name="dismiss">Dismiss</string>
+    <string name="unknown_error">Unknown error</string>
+</resources>

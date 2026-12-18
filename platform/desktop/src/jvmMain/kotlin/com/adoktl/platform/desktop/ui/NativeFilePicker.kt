@@ -53,6 +53,78 @@ object NativeFilePicker {
         }
     }
 
+    fun pickResourcePackFile(
+        onSelected: (File) -> Unit,
+        onCancelled: () -> Unit = {}
+    ) {
+        if (!picking.compareAndSet(false, true)) return
+
+        Thread({
+            try {
+                val chosen = try {
+                    openResourceWithNfd(lastDirectory)
+                } catch (t: Throwable) {
+                    DebugLog.log("NFD picker unavailable, falling back to AWT FileDialog: ${t.message}")
+                    openResourceWithAwtFallback(lastDirectory)
+                }
+
+                if (chosen != null) {
+                    lastDirectory = chosen.parentFile?.absolutePath
+                    SwingUtilities.invokeLater { onSelected(chosen) }
+                } else {
+                    SwingUtilities.invokeLater { onCancelled() }
+                }
+            } finally {
+                picking.set(false)
+            }
+        }, "ADOKTL-ResourcePicker").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun openResourceWithNfd(defaultDir: String?): File? {
+        if (NativeFileDialog.NFD_Init() != NativeFileDialog.NFD_OKAY) {
+            error("NFD_Init failed: ${NativeFileDialog.NFD_GetError()}")
+        }
+        try {
+            MemoryStack.stackPush().use { stack ->
+                val filters = NFDFilterItem.malloc(1, stack)
+                filters.get(0)
+                    .name(stack.UTF8("ADOKTL Resource Files (*.adoktl.xz)"))
+                    .spec(stack.UTF8("xz"))
+                val outPath = stack.mallocPointer(1)
+                val defaultPathBuf = defaultDir
+                    ?.takeIf { File(it).isDirectory }
+                    ?.let { stack.UTF8(it) }
+                val res = NativeFileDialog.NFD_OpenDialog(outPath, filters, defaultPathBuf)
+                return when (res) {
+                    NativeFileDialog.NFD_OKAY -> {
+                        val ptr = outPath.get(0)
+                        val path = MemoryUtil.memUTF8(ptr)
+                        NativeFileDialog.NFD_FreePath(ptr)
+                        File(path)
+                    }
+                    NativeFileDialog.NFD_CANCEL -> null
+                    else -> error("NFD_OpenDialog failed: ${NativeFileDialog.NFD_GetError()}")
+                }
+            }
+        } finally {
+            NativeFileDialog.NFD_Quit()
+        }
+    }
+
+    private fun openResourceWithAwtFallback(defaultDir: String?): File? {
+        val dialog = FileDialog(null as Frame?, "Select .adoktl.xz Resource File", FileDialog.LOAD)
+        if (!defaultDir.isNullOrBlank() && File(defaultDir).isDirectory) {
+            dialog.directory = defaultDir
+        }
+        dialog.isVisible = true
+        val dir = dialog.directory ?: return null
+        val file = dialog.file ?: return null
+        return File(dir, file).takeIf { it.isFile }
+    }
+
     private fun openWithNfd(defaultDir: String?): File? {
         if (NativeFileDialog.NFD_Init() != NativeFileDialog.NFD_OKAY) {
             error("NFD_Init failed: ${NativeFileDialog.NFD_GetError()}")

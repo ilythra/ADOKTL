@@ -2,6 +2,7 @@ package com.adoktl.platform.desktop.audio
 
 import com.adoktl.audio.PcmMixer
 import com.adoktl.play.HitSoundEvent
+import com.adoktl.resources.ResourcePackManager
 import com.adoktl.util.DebugLog
 import org.lwjgl.BufferUtils
 import org.lwjgl.stb.STBVorbis
@@ -328,8 +329,9 @@ class GameAudio {
         for (name in PcmMixer.BUNDLED_HITSOUNDS) {
             if (soundCache.containsKey(name)) continue
             try {
-                val stream = GameAudio::class.java.getResourceAsStream("/sounds/$name.wav") ?: continue
-                val bytes = stream.use { it.readBytes() }
+                val bytes = ResourcePackManager.openAssetBytes("sounds/$name.wav")
+                    ?: GameAudio::class.java.getResourceAsStream("/sounds/$name.wav")?.use { it.readBytes() }
+                    ?: continue
                 loadHitsound(name, bytes, "wav")
             } catch (e: Exception) {
                 DebugLog.log("Failed to load bundled hitsound $name: ${e.message}")

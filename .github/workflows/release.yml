@@ -3,13 +3,14 @@ name: Release
 on:
   push:
     tags:
-      - 'v*'
+      - '[0-9]*.[0-9]*.[0-9]*'
+      - 'v[0-9]*'
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Version label for manual dry-run build (e.g. v1.0.0)'
+        description: 'Version tag (e.g. 2.6.5-beta2 or 2.6.5)'
         required: false
-        default: 'v1.0.0-rc1'
+        default: '0.1.0-beta29'
 
 permissions:
   contents: write
@@ -20,7 +21,7 @@ env:
 
 jobs:
   verify:
-    name: Verify Tests
+    name: Verify Tests & Resource Pack
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -35,7 +36,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ runner.os }}-release-verify-${{ hashFiles('**/*.gradle.kts', '**/libs.versions.toml', '**/gradle-wrapper.properties') }}
+          key: ${{ runner.os }}-release-verify-${{ hashFiles('**/*.gradle.kts', '**/libs.versions.toml', '**/gradle-wrapper.properties', 'buildSrc/**') }}
           restore-keys: |
             ${{ runner.os }}-release-verify-
             ${{ runner.os }}-gradle-
@@ -43,8 +44,24 @@ jobs:
       - name: Run full JVM test suites
         run: chmod +x gradlew && ./gradlew :core:jvmTest :render:jvmTest :ui:jvmTest :platform:desktop:jvmTest --stacktrace
 
+      - name: Build standalone .adoktl.xz resource file
+        run: |
+          RAW_TAG="${{ inputs.release_version || github.ref_name }}"
+          RAW_TAG="${RAW_TAG#v}"
+          mkdir -p release-out
+          ./gradlew :core:buildResourcePack -Padoktl.version="${RAW_TAG}" --stacktrace
+          cp core/build/resourcePack/adoktl-resources.adoktl.xz "release-out/adoktl-resources-${RAW_TAG}.adoktl.xz"
+          ls -lh release-out/
+
+      - name: Upload standalone resource file artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle-resources
+          path: release-out/*
+          if-no-files-found: error
+
   android:
-    name: Build Signed Android (APK + XAPK)
+    name: Build Signed Android (Base + Full APK + Split XAPK)
     needs: [verify]
     runs-on: ubuntu-latest
     steps:
@@ -61,7 +78,7 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
             ~/.android/cache
-          key: ${{ runner.os }}-release-android-${{ hashFiles('**/*.gradle.kts', '**/libs.versions.toml', '**/gradle-wrapper.properties') }}
+          key: ${{ runner.os }}-release-android-${{ hashFiles('**/*.gradle.kts', '**/libs.versions.toml', '**/gradle-wrapper.properties', 'buildSrc/**') }}
           restore-keys: |
             ${{ runner.os }}-release-android-
             ${{ runner.os }}-gradle-
@@ -74,57 +91,58 @@ jobs:
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASS" ]; then
-            echo "::error::Missing Android signing secrets! Please configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD in GitHub Repository Settings -> Secrets and variables -> Actions."
+            echo "::error::Missing Android signing secrets!"
             exit 1
           fi
           KS_FILE="${{ runner.temp }}/adoktl-release.jks"
           printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 --decode > "$KS_FILE"
-          VERSION_TAG="${{ inputs.release_version || github.ref_name }}"
+          RAW_TAG="${{ inputs.release_version || github.ref_name }}"
+          RAW_TAG="${RAW_TAG#v}"
           echo "ANDROID_KEYSTORE_PATH=$KS_FILE" >> "$GITHUB_ENV"
-          echo "ADOKTL_VERSION_NAME=${VERSION_TAG#v}" >> "$GITHUB_ENV"
+          echo "ADOKTL_VERSION_TAG=$RAW_TAG" >> "$GITHUB_ENV"
           echo "ADOKTL_VERSION_CODE=${{ github.run_number }}" >> "$GITHUB_ENV"
-          echo "RELEASE_TAG=$VERSION_TAG" >> "$GITHUB_ENV"
+          echo "RAW_TAG=$RAW_TAG" >> "$GITHUB_ENV"
 
-      - name: Build Signed Release APK & AAB
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: chmod +x gradlew && ./gradlew :platform:android:app:assembleRelease :platform:android:app:bundleRelease --stacktrace
-
-      - name: Collect & verify signed APK + package split XAPK
+      - name: Build Signed Base & Full Release APKs and Split XAPK AAB
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          chmod +x gradlew
           mkdir -p release-out
-          echo "=== Searching APK outputs ==="
-          find platform/android/app/build/outputs/apk -type f
-          echo "=== Searching AAB outputs ==="
-          find platform/android/app/build/outputs/bundle -type f
 
-          APK_FILE="$(find platform/android/app/build/outputs/apk/release -type f -name '*.apk' ! -name '*-unsigned.apk' | head -n 1)"
-          if [ -z "$APK_FILE" ]; then
-            echo "::error::Signed release APK was not generated (only unsigned or none found)!"
-            exit 1
-          fi
-          AAB_FILE="$(find platform/android/app/build/outputs/bundle/release -type f -name '*.aab' | head -n 1)"
-          if [ -z "$AAB_FILE" ]; then
-            echo "::error::Release AAB was not generated!"
-            exit 1
-          fi
+          # 1. Base APK (no bundled resources, minimal bootstrap strings)
+          ./gradlew :platform:android:app:assembleRelease -Padoktl.version="${RAW_TAG}" -Padoktl.variant=base -Padoktl.androidAssetPack=false --stacktrace
+          BASE_APK="$(find platform/android/app/build/outputs/apk/release -type f -name '*.apk' ! -name '*-unsigned.apk' | head -n 1)"
+          cp "$BASE_APK" "release-out/adoktl-android-universal-base.apk"
 
+          # 2. Full APK (bundles adoktl-resources.adoktl.xz + full ARSC strings)
+          ./gradlew :platform:android:app:assembleRelease -Padoktl.version="${RAW_TAG}" -Padoktl.variant=full -Padoktl.androidAssetPack=false --stacktrace
+          FULL_APK="$(find platform/android/app/build/outputs/apk/release -type f -name '*.apk' ! -name '*-unsigned.apk' | head -n 1)"
+          cp "$FULL_APK" "release-out/adoktl-android-universal-full.apk"
+
+          # 3. XAPK AAB (with Play Asset Delivery asset pack + ABI + Language splits)
+          ./gradlew :platform:android:app:bundleRelease -Padoktl.version="${RAW_TAG}" -Padoktl.variant=full -Padoktl.androidAssetPack=true --stacktrace
+
+      - name: Verify signatures & assemble clean Split XAPK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
           APKSIGNER="$(ls -1d "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
           if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs "$APK_FILE"
-          else
-            jarsigner -verify "$APK_FILE" >/dev/null 2>&1 || true
+            "$APKSIGNER" verify --print-certs "release-out/adoktl-android-universal-base.apk"
+            "$APKSIGNER" verify --print-certs "release-out/adoktl-android-universal-full.apk"
           fi
 
-          cp "$APK_FILE" "release-out/adoktl-${RELEASE_TAG}-android.apk"
+          AAB_FILE="$(find platform/android/app/build/outputs/bundle/release -type f -name '*.aab' | head -n 1)"
+          if [ -z "$AAB_FILE" ]; then
+            echo "::error::Release AAB not found!"
+            exit 1
+          fi
 
-          # Generate split APKs (per-ABI libs + per-locale resources) via bundletool and pack into .xapk
           BUNDLETOOL_JAR="${{ runner.temp }}/bundletool.jar"
           BUNDLETOOL_VER="1.17.2"
           curl -fsSL -o "$BUNDLETOOL_JAR" \
@@ -145,50 +163,81 @@ jobs:
           XAPK_WORK="${{ runner.temp }}/xapk_work"
           rm -rf "$XAPK_WORK"
           mkdir -p "$XAPK_WORK"
-          unzip -q "$APKS_ARCHIVE" "splits/*.apk" -d "$XAPK_WORK"
+          unzip -q "$APKS_ARCHIVE" "splits/*.apk" "asset-slices/*.apk" -d "$XAPK_WORK" || unzip -q "$APKS_ARCHIVE" "splits/*.apk" -d "$XAPK_WORK"
 
-          python3 - "$XAPK_WORK" "release-out/adoktl-${RELEASE_TAG}-android.xapk" "$ADOKTL_VERSION_NAME" "$ADOKTL_VERSION_CODE" <<'PY'
-          import glob, json, os, sys, zipfile
+          python3 - "$XAPK_WORK" "release-out/adoktl-android-${RAW_TAG}.xapk" "$RAW_TAG" "$ADOKTL_VERSION_CODE" <<'PY'
+          import glob, json, os, re, sys, zipfile
 
-          work_dir, out_xapk, ver_name, ver_code = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+          work_dir, out_xapk, raw_tag, ver_code = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
           split_paths = sorted(glob.glob(os.path.join(work_dir, "splits", "*.apk")))
+          asset_paths = sorted(glob.glob(os.path.join(work_dir, "asset-slices", "*.apk")))
           if not split_paths:
               raise RuntimeError("No split APKs generated by bundletool")
 
+          m = re.match(r'^(\d+\.\d+\.\d+)(?:-(alpha|beta|rc)[._-]?(\d*))?', raw_tag, re.I)
+          if m and m.group(2):
+              display_ver = f"{m.group(1)} {m.group(2).lower()} {m.group(3)}".strip()
+          else:
+              display_ver = raw_tag
+
+          files_to_pack = []
           split_apks = []
           split_configs = []
+          seen_ids = set()
+
           for p in split_paths:
               fname = os.path.basename(p)
               if fname == "base-master.apk":
+                  arc_name = "base.apk"
                   sid = "base"
               else:
                   suffix = fname.removeprefix("base-").removesuffix(".apk")
+                  arc_name = f"config.{suffix}.apk"
                   sid = f"config.{suffix}"
                   split_configs.append(sid)
-              split_apks.append({"file": fname, "id": sid})
+              if sid in seen_ids:
+                  continue
+              seen_ids.add(sid)
+              files_to_pack.append((p, arc_name))
+              split_apks.append({"file": arc_name, "id": sid})
+
+          for p in asset_paths:
+              fname = os.path.basename(p)
+              pack_id = fname.removesuffix("-master.apk").removesuffix(".apk")
+              arc_name = f"{pack_id}.apk"
+              if pack_id in seen_ids:
+                  continue
+              seen_ids.add(pack_id)
+              files_to_pack.append((p, arc_name))
+              split_apks.append({"file": arc_name, "id": pack_id})
+              split_configs.append(pack_id)
+
+          base_count = sum(1 for s in split_apks if s["id"] == "base")
+          if base_count != 1:
+              raise RuntimeError(f"Expected exactly 1 base APK in XAPK, found {base_count}: {split_apks}")
 
           manifest = {
               "xapk_version": 2,
               "package_name": "com.adoktl.android",
               "name": "Alone Dance of Kotlin",
               "version_code": str(ver_code),
-              "version_name": ver_name,
+              "version_name": display_ver,
               "min_sdk_version": "26",
               "target_sdk_version": "35",
               "split_configs": split_configs,
               "split_apks": split_apks,
-              "total_size": sum(os.path.getsize(p) for p in split_paths),
+              "total_size": sum(os.path.getsize(p) for p, _ in files_to_pack),
           }
 
           with zipfile.ZipFile(out_xapk, "w", compression=zipfile.ZIP_STORED) as zf:
               zf.writestr("manifest.json", json.dumps(manifest, indent=2))
-              for p in split_paths:
-                  zf.write(p, os.path.basename(p))
+              for src_path, arc_name in files_to_pack:
+                  zf.write(src_path, arc_name)
           PY
 
           ls -lh release-out/
 
-      - name: Cleanup keystore and temp bundletool files from runner
+      - name: Cleanup runner temp signing files
         if: always()
         run: |
           rm -f "${{ runner.temp }}/adoktl-release.jks" "${{ runner.temp }}/adoktl-splits.apks" "${{ runner.temp }}/bundletool.jar"
@@ -201,8 +250,8 @@ jobs:
           path: release-out/*
           if-no-files-found: error
 
-  linux:
-    name: Build Linux (.deb + Portable)
+  jvm:
+    name: Build Cross-Platform JAR & Self-Contained Scripts (.ps1 / .sh)
     needs: [verify]
     runs-on: ubuntu-latest
     steps:
@@ -218,41 +267,87 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ runner.os }}-release-linux-${{ hashFiles('**/*.gradle.kts', '**/libs.versions.toml', '**/gradle-wrapper.properties') }}
+          key: ${{ runner.os }}-release-jvm-${{ hashFiles('**/*.gradle.kts', '**/libs.versions.toml', '**/gradle-wrapper.properties', 'buildSrc/**') }}
+          restore-keys: |
+            ${{ runner.os }}-release-jvm-
+            ${{ runner.os }}-gradle-
+
+      - name: Build base & full Uber JARs and scripts
+        run: |
+          RAW_TAG="${{ inputs.release_version || github.ref_name }}"
+          RAW_TAG="${RAW_TAG#v}"
+          chmod +x gradlew
+          mkdir -p release-out
+
+          for VARIANT in base full; do
+            ./gradlew :platform:desktop:packageUberJar :platform:desktop:packageLaunchScripts -Padoktl.version="${RAW_TAG}" -Padoktl.variant="${VARIANT}" --stacktrace
+            cp "platform/desktop/build/uberJars/adoktl-jvm-all-${VARIANT}.jar" "release-out/"
+            cp "platform/desktop/build/launchScripts/adoktl-jvm-all-${VARIANT}.ps1" "release-out/"
+            cp "platform/desktop/build/launchScripts/adoktl-jvm-all-${VARIANT}.sh" "release-out/"
+          done
+          ls -lh release-out/
+
+      - name: Upload JVM release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle-jvm
+          path: release-out/*
+          if-no-files-found: error
+
+  linux:
+    name: Build Linux (.deb + Portable, base & full)
+    needs: [verify]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-release-linux-${{ hashFiles('**/*.gradle.kts', '**/libs.versions.toml', '**/gradle-wrapper.properties', 'buildSrc/**') }}
           restore-keys: |
             ${{ runner.os }}-release-linux-
             ${{ runner.os }}-gradle-
 
-      - name: Build Linux .deb & app distributable
-        run: chmod +x gradlew && ./gradlew :platform:desktop:packageDeb :platform:desktop:createDistributable --stacktrace
-
-      - name: Collect Linux artifacts
+      - name: Build Linux base & full packages
         run: |
-          VERSION_TAG="${{ inputs.release_version || github.ref_name }}"
+          RAW_TAG="${{ inputs.release_version || github.ref_name }}"
+          RAW_TAG="${RAW_TAG#v}"
+          chmod +x gradlew
           mkdir -p release-out
-          DEB_FILE="$(find platform/desktop/build/compose/binaries -type f -name '*.deb' | head -n 1)"
-          if [ -z "$DEB_FILE" ]; then
-            echo "::error::Linux .deb package not found!"
-            exit 1
-          fi
-          cp "$DEB_FILE" "release-out/adoktl-${VERSION_TAG}-linux-amd64.deb"
 
-          APP_DIR=""
-          for candidate in \
-            "platform/desktop/build/compose/binaries/main/app/adoktl" \
-            "platform/desktop/build/compose/binaries/main/app/ADOKTL" \
-            "platform/desktop/build/compose/binaries/main/app"; do
-            if [ -d "$candidate" ]; then
-              APP_DIR="$candidate"
-              break
+          for VARIANT in base full; do
+            ./gradlew :platform:desktop:packageDeb :platform:desktop:createDistributable -Padoktl.version="${RAW_TAG}" -Padoktl.variant="${VARIANT}" --stacktrace
+            DEB_FILE="$(find platform/desktop/build/compose/binaries -type f -name '*.deb' | head -n 1)"
+            if [ -z "$DEB_FILE" ]; then
+              echo "::error::Linux .deb package not found for $VARIANT!"
+              exit 1
             fi
+            cp "$DEB_FILE" "release-out/adoktl-linux-amd64-${VARIANT}.deb"
+
+            APP_DIR=""
+            for candidate in \
+              "platform/desktop/build/compose/binaries/main/app/adoktl" \
+              "platform/desktop/build/compose/binaries/main/app/ADOKTL" \
+              "platform/desktop/build/compose/binaries/main/app"; do
+              if [ -d "$candidate" ]; then
+                APP_DIR="$candidate"
+                break
+              fi
+            done
+            if [ -z "$APP_DIR" ]; then
+              echo "::error::Desktop distributable directory not found for $VARIANT!"
+              exit 1
+            fi
+            tar -czf "release-out/adoktl-linux-x64-${VARIANT}.tar.gz" -C "$APP_DIR" .
           done
-          if [ -z "$APP_DIR" ]; then
-            echo "::error::Desktop distributable directory not found!"
-            find platform/desktop/build/compose/binaries -maxdepth 4
-            exit 1
-          fi
-          tar -czf "release-out/adoktl-${VERSION_TAG}-linux-x64-portable.tar.gz" -C "$APP_DIR" .
           ls -lh release-out/
 
       - name: Upload Linux release artifacts
@@ -263,7 +358,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    name: Build Windows (.msi)
+    name: Build Windows (.msi + Portable, base & full)
     needs: [verify]
     runs-on: windows-latest
     steps:
@@ -279,7 +374,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ runner.os }}-release-windows-${{ hashFiles('**/*.gradle.kts', '**/libs.versions.toml', '**/gradle-wrapper.properties') }}
+          key: ${{ runner.os }}-release-windows-${{ hashFiles('**/*.gradle.kts', '**/libs.versions.toml', '**/gradle-wrapper.properties', 'buildSrc/**') }}
           restore-keys: |
             ${{ runner.os }}-release-windows-
             ${{ runner.os }}-gradle-
@@ -288,28 +383,31 @@ jobs:
         shell: pwsh
         run: choco install wixtoolset --no-progress -y
 
-      - name: Build Windows .msi & portable zip
-        shell: pwsh
-        run: .\gradlew.bat :platform:desktop:packageMsi :platform:desktop:createDistributable --stacktrace
-
-      - name: Collect Windows artifacts
+      - name: Build Windows base & full packages
         shell: pwsh
         run: |
-          $tag = "${{ inputs.release_version || github.ref_name }}"
+          $rawTag = ("${{ inputs.release_version || github.ref_name }}").TrimStart('v')
           New-Item -ItemType Directory -Force -Path release-out | Out-Null
-          $msi = Get-ChildItem -Path platform/desktop/build/compose/binaries -Recurse -Filter *.msi | Select-Object -First 1
-          if (-not $msi) {
-            Write-Error "Windows .msi installer not found!"
-            exit 1
-          }
-          Copy-Item $msi.FullName "release-out/adoktl-$tag-windows-x64.msi"
-          $appDir = @(
-            "platform/desktop/build/compose/binaries/main/app/ADOKTL",
-            "platform/desktop/build/compose/binaries/main/app",
-            "platform/desktop/build/compose/binaries/main/distributable"
-          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if ($appDir) {
-            Compress-Archive -Path "$appDir/*" -DestinationPath "release-out/adoktl-$tag-windows-x64-portable.zip" -Force
+
+          foreach ($variant in @('base', 'full')) {
+            .\gradlew.bat :platform:desktop:packageMsi :platform:desktop:createDistributable "-Padoktl.version=$rawTag" "-Padoktl.variant=$variant" --stacktrace
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            $msi = Get-ChildItem -Path platform/desktop/build/compose/binaries -Recurse -Filter *.msi | Select-Object -First 1
+            if (-not $msi) {
+              Write-Error "Windows .msi installer not found for $variant!"
+              exit 1
+            }
+            Copy-Item $msi.FullName "release-out/adoktl-windows-x64-$variant.msi"
+
+            $appDir = @(
+              "platform/desktop/build/compose/binaries/main/app/ADOKTL",
+              "platform/desktop/build/compose/binaries/main/app",
+              "platform/desktop/build/compose/binaries/main/distributable"
+            ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+            if ($appDir) {
+              Compress-Archive -Path "$appDir/*" -DestinationPath "release-out/adoktl-windows-x64-$variant.zip" -Force
+            }
           }
           Get-ChildItem release-out
 
@@ -322,8 +420,8 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [android, linux, windows]
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [verify, android, jvm, linux, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -335,44 +433,56 @@ jobs:
           merge-multiple: true
           path: release-artifacts
 
-      - name: Verify flat release files include APK & XAPK
+      - name: Format release title & prerelease flag
+        id: meta
         run: |
-          ls -lh release-artifacts/
-          if ! ls release-artifacts/*.apk >/dev/null 2>&1; then
-            echo "::error::Missing .apk file in release-artifacts!"
-            exit 1
-          fi
-          if ! ls release-artifacts/*.xapk >/dev/null 2>&1; then
-            echo "::error::Missing .xapk file in release-artifacts!"
-            exit 1
-          fi
-
-      - name: Detect prerelease
-        id: prerelease
-        run: |
-          if [[ "${{ github.ref_name }}" =~ -(rc|beta|alpha)[0-9]*$ ]]; then
-            echo "detected=true" >> "$GITHUB_OUTPUT"
+          RAW_TAG="${{ github.ref_name }}"
+          CLEAN_TAG="${RAW_TAG#v}"
+          if [[ "$CLEAN_TAG" =~ -(rc|beta|alpha)[._-]?[0-9]*$ ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
           else
-            echo "detected=false" >> "$GITHUB_OUTPUT"
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
           fi
+          DISPLAY_VER="$(python3 - "$CLEAN_TAG" <<'PY'
+          import re, sys
+          t = sys.argv[1]
+          m = re.match(r'^(\d+\.\d+\.\d+)(?:-(alpha|beta|rc)[._-]?(\d*))?', t, re.I)
+          if m and m.group(2):
+              print(f"{m.group(1)} {m.group(2).lower()} {m.group(3)}".strip())
+          else:
+              print(t)
+          PY
+          )"
+          echo "raw_tag=$CLEAN_TAG" >> "$GITHUB_OUTPUT"
+          echo "display_ver=$DISPLAY_VER" >> "$GITHUB_OUTPUT"
+          ls -lh release-artifacts/
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: Alone Dance of Kotlin ${{ github.ref_name }}
+          name: Alone Dance of Kotlin ${{ steps.meta.outputs.display_ver }}
           tag_name: ${{ github.ref_name }}
           body: |
-            ## Alone Dance of Kotlin ${{ github.ref_name }}
+            ## Alone Dance of Kotlin ${{ steps.meta.outputs.display_ver }}
 
-            ### Downloads
-            - **Android Signed APK (Universal)**: `adoktl-${{ github.ref_name }}-android.apk`
-            - **Android Signed XAPK (Split ABI & Locales)**: `adoktl-${{ github.ref_name }}-android.xapk`
-            - **Windows Installer**: `adoktl-${{ github.ref_name }}-windows-x64.msi`
-            - **Windows Portable**: `adoktl-${{ github.ref_name }}-windows-x64-portable.zip`
-            - **Linux (.deb)**: `adoktl-${{ github.ref_name }}-linux-amd64.deb`
-            - **Linux Portable**: `adoktl-${{ github.ref_name }}-linux-x64-portable.tar.gz`
+            ### Resource File (Required for `-base` builds, optional override for `-full`)
+            - **Standalone Resource File**: `adoktl-resources-${{ steps.meta.outputs.raw_tag }}.adoktl.xz`
+
+            ### Android
+            - **Android Split XAPK (Single base + ABI + Language + Asset Pack)**: `adoktl-android-${{ steps.meta.outputs.raw_tag }}.xapk`
+            - **Android Universal Full APK**: `adoktl-android-universal-full.apk`
+            - **Android Universal Base APK**: `adoktl-android-universal-base.apk`
+
+            ### Cross-Platform JVM & One-Click Scripts
+            - **Cross-Platform JAR**: `adoktl-jvm-all-full.jar` / `adoktl-jvm-all-base.jar`
+            - **Windows One-Click Script (Self-Contained JAR)**: `adoktl-jvm-all-full.ps1` / `adoktl-jvm-all-base.ps1`
+            - **Linux/macOS One-Click Script (Self-Contained JAR)**: `adoktl-jvm-all-full.sh` / `adoktl-jvm-all-base.sh`
+
+            ### Windows & Linux Installers
+            - **Windows x64**: `adoktl-windows-x64-full.msi`, `adoktl-windows-x64-full.zip`, `adoktl-windows-x64-base.msi`, `adoktl-windows-x64-base.zip`
+            - **Linux amd64 / x64**: `adoktl-linux-amd64-full.deb`, `adoktl-linux-x64-full.tar.gz`, `adoktl-linux-amd64-base.deb`, `adoktl-linux-x64-base.tar.gz`
           generate_release_notes: true
           draft: false
-          prerelease: ${{ steps.prerelease.outputs.detected }}
+          prerelease: ${{ steps.meta.outputs.prerelease }}
           files: release-artifacts/*
           fail_on_unmatched_files: true

@@ -123,8 +123,8 @@ jobs:
             ${{ runner.os }}-gradle-jvm-
             ${{ runner.os }}-gradle-
 
-      - name: Build desktop JAR & distributable
-        run: chmod +x gradlew && ./gradlew :platform:desktop:jvmJar :platform:desktop:createDistributable --stacktrace
+      - name: Build desktop JAR, uber JAR, scripts & distributable
+        run: chmod +x gradlew && ./gradlew :platform:desktop:jvmJar :platform:desktop:packageUberJar :platform:desktop:packageLaunchScripts :platform:desktop:createDistributable --stacktrace
 
       - name: Upload distributable artifact
         uses: actions/upload-artifact@v4

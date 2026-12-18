@@ -35,10 +35,12 @@ import com.adoktl.android.session.AndroidLevelArchive
 import com.adoktl.android.session.AndroidLevelSession
 import com.adoktl.android.session.AndroidSafResolver
 import com.adoktl.android.ui.AndroidGameViewport
+import com.adoktl.resources.ResourcePackManager
 import com.adoktl.ui.ADOKTLApp
 import com.adoktl.ui.FilePickResult
 import com.adoktl.ui.LevelEntry
 import com.adoktl.ui.ZipArchiveSelection
+import com.adoktl.ui.i18n.AndroidI18nBridge
 import com.adoktl.ui.theme.ADOKTLTheme
 import com.adoktl.util.DebugLog
 import java.util.Locale
@@ -52,6 +54,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AndroidI18nBridge.configure(this)
+        ResourcePackManager.configure(this)
 
         var initialFilePath: String? = null
         var initialTitle = ""
@@ -83,9 +87,13 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             var isFullscreen by remember { mutableStateOf(false) }
+            var settingsOpen by remember { mutableStateOf(false) }
 
             BackHandler(enabled = isFullscreen) {
                 isFullscreen = false
+            }
+            BackHandler(enabled = settingsOpen) {
+                settingsOpen = false
             }
 
             LaunchedEffect(isFullscreen) {
@@ -95,7 +103,27 @@ class MainActivity : ComponentActivity() {
             var pendingPickedCallback by remember { mutableStateOf<((FilePickResult) -> Unit)?>(null) }
             var pendingZipCallback by remember { mutableStateOf<((ZipArchiveSelection) -> Unit)?>(null) }
             var pendingErrCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
+            var pendingResourceCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
             var pendingFolderPrompt by remember { mutableStateOf<PendingFolderPermissionRequest?>(null) }
+
+            val resourceFileLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri: Uri? ->
+                val cb = pendingResourceCallback
+                pendingResourceCallback = null
+                if (uri == null || cb == null) return@rememberLauncherForActivityResult
+                Thread({
+                    try {
+                        val copied = AndroidLevelArchive.copyUriToCache(this@MainActivity, uri)
+                        runOnUiThread { cb(copied.file.absolutePath) }
+                    } catch (t: Throwable) {
+                        DebugLog.log("Resource file pick failed: ${t.message}")
+                    }
+                }, "ADOKTL-PickResource").apply {
+                    isDaemon = true
+                    start()
+                }
+            }
 
             val treePermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.OpenDocumentTree()
@@ -242,11 +270,17 @@ class MainActivity : ComponentActivity() {
                 initialFilePath = initialFilePath,
                 isFullscreen = isFullscreen,
                 onToggleFullscreen = { isFullscreen = !isFullscreen },
+                settingsOpen = settingsOpen,
+                onSettingsOpenChange = { settingsOpen = it },
                 onPickArchiveAwareLevel = { onPicked, onZipChoice, onError ->
                     pendingPickedCallback = onPicked
                     pendingZipCallback = onZipChoice
                     pendingErrCallback = onError
                     documentLauncher.launch(arrayOf("*/*"))
+                },
+                onPickResourceFile = { onSelected ->
+                    pendingResourceCallback = onSelected
+                    resourceFileLauncher.launch(arrayOf("*/*"))
                 },
                 filePickerButton = { onResult ->
                     AndroidFolderPickerButton(onResult = onResult)

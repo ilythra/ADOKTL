@@ -29,6 +29,7 @@ import com.adoktl.platform.desktop.session.LevelSession
 import com.adoktl.platform.desktop.ui.BorderlessFullscreenController
 import com.adoktl.platform.desktop.ui.GameViewport
 import com.adoktl.platform.desktop.ui.NativeFilePicker
+import com.adoktl.resources.ResourcePackManager
 import com.adoktl.ui.ADOKTLApp
 import com.adoktl.ui.FilePickResult
 import com.adoktl.ui.ZipArchiveSelection
@@ -38,6 +39,7 @@ import java.io.File
 import javax.swing.SwingUtilities
 
 fun main() = application {
+    ResourcePackManager.initializeIfNeeded()
     val autoLevel = System.getenv("ADOKTL_LEVEL")?.let { File(it) }?.takeIf { it.isFile }
     val envTopmost = System.getenv("ADOKTL_TOPMOST") == "1"
     val windowState = rememberWindowState(size = DpSize(1120.dp, 760.dp))
@@ -209,6 +211,9 @@ fun main() = application {
             },
             filePickerButton = { onResult ->
                 DesktopFilePickerButton(onResult = onResult)
+            },
+            onPickResourceFile = { onSelected ->
+                NativeFilePicker.pickResourcePackFile(onSelected = { f -> onSelected(f.absolutePath) })
             },
             gameViewFactory = { levelJson, baseDir, filePath, archiveEntry, controls ->
                 val session = remember(levelJson, baseDir, filePath, archiveEntry) {

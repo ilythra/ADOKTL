@@ -15,6 +15,7 @@ import com.adoktl.render.gfx.GfxTextureDesc
 import com.adoktl.render.gfx.GfxTextureFormat
 import com.adoktl.render.gfx.GlesDevice
 import com.adoktl.render.gfx.SceneAssets
+import com.adoktl.resources.ResourcePackManager
 import java.io.File
 import java.io.FileInputStream
 import java.util.concurrent.ConcurrentHashMap
@@ -749,16 +750,28 @@ object AndroidAssets {
         }
     }
 
-    private fun readAssetBitmap(assets: AssetManager, path: String): Bitmap? = try {
-        assets.open(path).use { BitmapFactory.decodeStream(it, null, straightBitmapOptions()) }
-    } catch (_: Exception) {
-        null
+    private fun readAssetBitmap(assets: AssetManager, path: String): Bitmap? {
+        ResourcePackManager.openAssetBytes(path)?.let { bytes ->
+            return try {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, straightBitmapOptions())
+            } catch (_: Exception) {
+                null
+            }
+        }
+        return try {
+            assets.open(path).use { BitmapFactory.decodeStream(it, null, straightBitmapOptions()) }
+        } catch (_: Exception) {
+            null
+        }
     }
 
-    private fun readAssetText(assets: AssetManager, path: String): String? = try {
-        assets.open(path).use { it.readBytes().toString(Charsets.UTF_8) }
-    } catch (_: Exception) {
-        null
+    private fun readAssetText(assets: AssetManager, path: String): String? {
+        ResourcePackManager.readTextAsset(path)?.let { return it }
+        return try {
+            assets.open(path).use { it.readBytes().toString(Charsets.UTF_8) }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun straightBitmapOptions(): BitmapFactory.Options = BitmapFactory.Options().apply {

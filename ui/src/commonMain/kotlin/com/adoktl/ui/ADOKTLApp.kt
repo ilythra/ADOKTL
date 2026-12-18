@@ -1,5 +1,9 @@
 package com.adoktl.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -8,15 +12,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import com.adoktl.resources.ResourcePackManager
 import com.adoktl.settings.AppSettings
 import com.adoktl.ui.i18n.LocalStrings
 import com.adoktl.ui.i18n.resolveStrings
-import com.adoktl.ui.screens.SettingsDialog
+import com.adoktl.ui.screens.ResourceSetupScreen
+import com.adoktl.ui.screens.SettingsScreen
 import com.adoktl.ui.theme.ADOKTLTheme
 
 sealed class Screen {
@@ -40,8 +48,11 @@ fun ADOKTLApp(
     initialArchiveEntry: String? = null,
     isFullscreen: Boolean = false,
     onToggleFullscreen: () -> Unit = {},
+    settingsOpen: Boolean? = null,
+    onSettingsOpenChange: ((Boolean) -> Unit)? = null,
     onPickLevel: (((FilePickResult) -> Unit) -> Unit)? = null,
     onPickArchiveAwareLevel: ((onPicked: (FilePickResult) -> Unit, onZipChoice: (ZipArchiveSelection) -> Unit, onError: (String) -> Unit) -> Unit)? = null,
+    onPickResourceFile: (((String) -> Unit) -> Unit)? = null,
     filePickerButton: @Composable (onResult: (FilePickResult) -> Unit) -> Unit = {},
     gameViewFactory: @Composable (
         levelJson: String,
@@ -51,6 +62,11 @@ fun ADOKTLApp(
         controls: GameControls
     ) -> Unit = { _, _, _, _, _ -> }
 ) {
+    LaunchedEffect(Unit) {
+        ResourcePackManager.initializeIfNeeded()
+    }
+    val resourceState by ResourcePackManager.state.collectAsState()
+
     var currentScreen by remember {
         mutableStateOf<Screen>(
             if (initialLevelJson != null || initialFilePath != null) {
@@ -68,7 +84,12 @@ fun ADOKTLApp(
     }
     var recentResults by remember { mutableStateOf(listOf<FilePickResult>()) }
     var appSettings by remember { mutableStateOf(AppSettings()) }
-    var showSettings by remember { mutableStateOf(false) }
+    var internalShowSettings by remember { mutableStateOf(false) }
+    val showSettings = settingsOpen ?: internalShowSettings
+    fun setShowSettings(open: Boolean) {
+        internalShowSettings = open
+        onSettingsOpenChange?.invoke(open)
+    }
     var pendingZipSelection by remember { mutableStateOf<ZipArchiveSelection?>(null) }
     var openErrorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -77,7 +98,7 @@ fun ADOKTLApp(
     gameControls.overlayDialogOpen = showSettings || pendingZipSelection != null || openErrorMessage != null
     gameControls.isFullscreen = isFullscreen
     gameControls.onToggleFullscreen = onToggleFullscreen
-    gameControls.onOpenSettings = { showSettings = true }
+    gameControls.onOpenSettings = { setShowSettings(true) }
 
     fun recentKey(r: FilePickResult): String = when {
         r.archiveEntry != null && r.filePath != null -> "${r.filePath}!/${r.archiveEntry}"
@@ -115,86 +136,117 @@ fun ADOKTLApp(
     }
     gameControls.onOpenLevel = openLevelAction
 
-    val strings = remember(appSettings.language) { resolveStrings(appSettings.language) }
+    val strings = remember(appSettings.language, resourceState) {
+        resolveStrings(appSettings.language)
+    }
 
     CompositionLocalProvider(LocalStrings provides strings) {
-        ADOKTLTheme(darkTheme = true) {
+        ADOKTLTheme(
+            colorMode = appSettings.colorMode,
+            dynamicColor = appSettings.dynamicColor,
+            themePreset = appSettings.themePreset,
+            amoledDark = appSettings.amoledDark
+        ) {
             Surface(
                 modifier = Modifier.fillMaxSize(),
                 color = MaterialTheme.colorScheme.background
             ) {
-                when (val screen = currentScreen) {
-                    is Screen.Welcome -> WelcomeScreen(
-                        onOpenLevel = openLevelAction,
-                        onOpenSettings = { showSettings = true },
-                        onRecentLevel = { key ->
-                            val found = recentResults.firstOrNull { recentKey(it) == key }
-                            if (found != null) {
-                                openPickedLevel(found)
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (!resourceState.isReady) {
+                        ResourceSetupScreen(
+                            languageSetting = appSettings.language,
+                            onLanguageChange = { appSettings = appSettings.copy(language = it) },
+                            onRequestImportResource = { controller ->
+                                onPickResourceFile?.invoke { selectedPath ->
+                                    controller.importLocalFile(selectedPath, strings.resourceInvalidError)
+                                }
+                            }
+                        )
+                    } else {
+                        when (val screen = currentScreen) {
+                            is Screen.Welcome -> WelcomeScreen(
+                                onOpenLevel = openLevelAction,
+                                onOpenSettings = { setShowSettings(true) },
+                                onRecentLevel = { key ->
+                                    val found = recentResults.firstOrNull { recentKey(it) == key }
+                                    if (found != null) {
+                                        openPickedLevel(found)
+                                    }
+                                },
+                                recentFiles = recentResults.map { recentKey(it) }
+                            )
+
+                            is Screen.LevelSelect -> LevelSelectScreen(
+                                onBack = { currentScreen = Screen.Welcome },
+                                onFileSelected = { result -> openPickedLevel(result) },
+                                filePickerButton = filePickerButton
+                            )
+
+                            is Screen.Game -> {
+                                gameControls.onBack = { currentScreen = Screen.Welcome }
+                                GameScreen(
+                                    levelPath = screen.title.ifEmpty { strings.unknownLevel },
+                                    onBack = { currentScreen = Screen.Welcome },
+                                    controls = gameControls,
+                                    gameView = {
+                                        gameViewFactory(screen.levelJson, screen.baseUri, screen.filePath, screen.archiveEntry, gameControls)
+                                    }
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = showSettings,
+                            enter = fadeIn(),
+                            exit = fadeOut()
+                        ) {
+                            SettingsScreen(
+                                settings = appSettings,
+                                onUpdateSettings = { updated -> appSettings = updated },
+                                onRequestImportResource = { controller ->
+                                    onPickResourceFile?.invoke { selectedPath ->
+                                        controller.importLocalFile(selectedPath, strings.resourceInvalidError)
+                                    }
+                                },
+                                onBack = { setShowSettings(false) }
+                            )
+                        }
+                    }
+
+                    ZipLevelSelectDialog(
+                        selection = pendingZipSelection,
+                        onSelect = { chosen ->
+                            val sel = pendingZipSelection
+                            pendingZipSelection = null
+                            if (sel != null) {
+                                val entryName = chosen.entryPath.replace('\\', '/').substringAfterLast('/')
+                                openPickedLevel(
+                                    FilePickResult(
+                                        json = "",
+                                        title = "${sel.archiveName} · $entryName",
+                                        baseUri = null,
+                                        filePath = sel.filePath,
+                                        archiveEntry = chosen.entryPath
+                                    )
+                                )
                             }
                         },
-                        recentFiles = recentResults.map { recentKey(it) }
+                        onCancel = { pendingZipSelection = null }
                     )
 
-                    is Screen.LevelSelect -> LevelSelectScreen(
-                        onBack = { currentScreen = Screen.Welcome },
-                        onFileSelected = { result -> openPickedLevel(result) },
-                        filePickerButton = filePickerButton
-                    )
-
-                    is Screen.Game -> {
-                        gameControls.onBack = { currentScreen = Screen.Welcome }
-                        GameScreen(
-                            levelPath = screen.title.ifEmpty { strings.unknownLevel },
-                            onBack = { currentScreen = Screen.Welcome },
-                            controls = gameControls,
-                            gameView = {
-                                gameViewFactory(screen.levelJson, screen.baseUri, screen.filePath, screen.archiveEntry, gameControls)
+                    openErrorMessage?.let { rawErr ->
+                        val displayErr = if (rawErr == "NO_LEVELS_IN_ZIP") strings.zipNoLevelsError else rawErr
+                        AlertDialog(
+                            onDismissRequest = { openErrorMessage = null },
+                            title = { Text(strings.importErrorTitle) },
+                            text = { Text(displayErr) },
+                            confirmButton = {
+                                TextButton(onClick = { openErrorMessage = null }) {
+                                    Text(strings.close)
+                                }
                             }
                         )
                     }
-                }
-
-                SettingsDialog(
-                    isOpen = showSettings,
-                    settings = appSettings,
-                    onUpdateSettings = { updated -> appSettings = updated },
-                    onClose = { showSettings = false }
-                )
-
-                ZipLevelSelectDialog(
-                    selection = pendingZipSelection,
-                    onSelect = { chosen ->
-                        val sel = pendingZipSelection
-                        pendingZipSelection = null
-                        if (sel != null) {
-                            val entryName = chosen.entryPath.replace('\\', '/').substringAfterLast('/')
-                            openPickedLevel(
-                                FilePickResult(
-                                    json = "",
-                                    title = "${sel.archiveName} · $entryName",
-                                    baseUri = null,
-                                    filePath = sel.filePath,
-                                    archiveEntry = chosen.entryPath
-                                )
-                            )
-                        }
-                    },
-                    onCancel = { pendingZipSelection = null }
-                )
-
-                openErrorMessage?.let { rawErr ->
-                    val displayErr = if (rawErr == "NO_LEVELS_IN_ZIP") strings.zipNoLevelsError else rawErr
-                    AlertDialog(
-                        onDismissRequest = { openErrorMessage = null },
-                        title = { Text(strings.importErrorTitle) },
-                        text = { Text(displayErr) },
-                        confirmButton = {
-                            TextButton(onClick = { openErrorMessage = null }) {
-                                Text(strings.close)
-                            }
-                        }
-                    )
                 }
             }
         }

@@ -1,0 +1,188 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Welcome & Workspace -->
+    <string name="open_level">Open Level</string>
+    <string name="welcome_subtitle">Professional Chart Player</string>
+    <string name="recent_charts">Recent Charts</string>
+    <string name="recent_charts_empty">No recent charts yet. Open an .adofai, .zip, or .ilytx file to start.</string>
+    <string name="open_level_subtitle">Supports .adofai, .zip archives, and .ilytx packages</string>
+    <string name="resource_badge_bundled">Bundled resources</string>
+    <string name="resource_badge_external">External resource files active</string>
+
+    <!-- Level Select -->
+    <string name="select_level_title">Select Level</string>
+    <string name="choose_adofai_prompt">Choose an ADOFAI level file</string>
+    <string name="pick_adofai_hint">Pick a .adofai, .zip, or .ilytx chart file to play</string>
+    <string name="levels_found_count">%1$d level(s) found</string>
+    <string name="choose_another_file">Choose Another File</string>
+
+    <!-- Game Screen & TopBar -->
+    <string name="unknown_level">Unknown Level</string>
+    <string name="open_another_level">Open another level</string>
+    <string name="show_timeline">Show timeline</string>
+    <string name="hide_timeline">Hide timeline (clean playback / recording)</string>
+    <string name="collapse_timeline">Collapse timeline</string>
+    <string name="expand_timeline">Expand timeline</string>
+    <string name="fullscreen">Fullscreen (F11 / Alt+Enter)</string>
+    <string name="exit_fullscreen">Exit fullscreen (F11 / Esc)</string>
+
+    <!-- Viewport HUD -->
+    <string name="state_preview">PREVIEW</string>
+    <string name="state_playing">PLAYING</string>
+    <string name="state_paused">PAUSED</string>
+    <string name="state_finished">FINISHED</string>
+    <string name="state_dead">DEAD</string>
+    <string name="fps_unit">FPS</string>
+    <string name="bpm_unit">BPM</string>
+    <string name="multi_planet_badge">%1$dP</string>
+    <string name="tile_counter">Tile %1$d/%2$d</string>
+    <string name="preview_hint">Drag to pan · Wheel zoom · Space to play</string>
+    <string name="reset_camera">Reset Cam</string>
+    <string name="judge_perfect">PERFECT</string>
+    <string name="judge_early_perfect">E.PERF</string>
+    <string name="judge_late_perfect">L.PERF</string>
+    <string name="judge_early">EARLY!</string>
+    <string name="judge_late">LATE!</string>
+    <string name="judge_too_early">TOO EARLY</string>
+    <string name="judge_missed">MISSED</string>
+    <string name="judge_fail">FAIL</string>
+    <string name="judge_auto">AUTO</string>
+
+    <!-- Fallback & Status -->
+    <string name="tap_or_space_to_start">Tap or press Space to start</string>
+    <string name="level_complete">Level Complete!</string>
+    <string name="score_label">Score: %1$d</string>
+    <string name="max_combo_label">Max Combo: %1$d</string>
+
+    <!-- Loading Dialog -->
+    <string name="loading_level">Loading Level</string>
+    <string name="load_failed">Load Failed</string>
+    <string name="preparing">Preparing…</string>
+    <string name="progress_label">Progress</string>
+    <string name="loading_tip">Large charts may take a moment to parse and synthesize hitsounds.</string>
+    <string name="stage_preparing">Preparing</string>
+    <string name="stage_reading_file">Reading level file</string>
+    <string name="stage_inspecting_archive">Scanning archive</string>
+    <string name="stage_extracting_zip">Extracting ZIP archive</string>
+    <string name="stage_decompressing_ilytx">Decompressing ilytx archive</string>
+    <string name="stage_parsing_level">Parsing level</string>
+    <string name="stage_building_timeline">Building chart &amp; timeline</string>
+    <string name="stage_loading_music">Loading music</string>
+    <string name="stage_loading_hitsounds">Loading hitsounds</string>
+    <string name="stage_synthesizing_hitsounds">Synthesizing hitsounds</string>
+    <string name="stage_decoding_textures">Loading decoration textures</string>
+    <string name="stage_uploading_textures">Uploading GPU textures</string>
+    <string name="stage_initializing_preview">Initializing preview</string>
+    <string name="stage_ready">Ready</string>
+    <string name="stage_failed">Failed to load level</string>
+    <string name="stage_waiting_texture_decision">Waiting for confirmation</string>
+    <string name="vram_warning_title">Insufficient Texture Memory</string>
+    <string name="vram_warning_body_intro">This chart uses %1$d texture(s) (up to %2$d×%3$d) requiring ~%4$d MB of uncompressed GPU/RAM memory, which may exceed available capacity and cause a crash.</string>
+    <string name="vram_warning_mem_both">Available VRAM: ~%1$d MB · Free RAM: ~%2$d MB.</string>
+    <string name="vram_warning_mem_ram">Available memory: ~%1$d MB.</string>
+    <string name="vram_warning_compress_tip">Compressing textures above %1$dpx reduces usage to ~%2$d MB while keeping visual scale identical.</string>
+    <string name="vram_warning_cap_note">Note: Some textures exceed the GPU\'s maximum texture dimension and may fail or crash without compression.</string>
+    <string name="vram_compress_continue">Compress &amp; Continue</string>
+    <string name="vram_keep_original">Keep Original</string>
+    <string name="detail_no_audio">No audio</string>
+    <string name="detail_tiles">%1$s tiles</string>
+    <string name="detail_hits">%1$s hits</string>
+    <string name="detail_images">%1$s images</string>
+
+    <!-- Timeline Panel -->
+    <string name="resize_timeline">Resize timeline</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="stop_to_preview">Stop to preview</string>
+    <string name="previous_tile">Previous tile</string>
+    <string name="next_tile">Next tile</string>
+    <string name="mode_manual">Manual</string>
+    <string name="mode_auto">Auto</string>
+    <string name="follow_playhead">Follow</string>
+    <string name="zoom_out">Zoom out</string>
+    <string name="zoom_fit">Fit</string>
+    <string name="zoom_in">Zoom in</string>
+    <string name="lane_time">TIME</string>
+    <string name="lane_audio">Audio</string>
+    <string name="lane_flow">Flow</string>
+    <string name="lane_camera">Camera</string>
+    <string name="lane_track">Track</string>
+    <string name="lane_fx">FX</string>
+
+    <!-- Full-screen Material You Settings -->
+    <string name="apply">Apply</string>
+    <string name="section_general">General &amp; Appearance</string>
+    <string name="color_mode_label">Theme Mode</string>
+    <string name="color_mode_system">System</string>
+    <string name="color_mode_light">Light</string>
+    <string name="color_mode_dark">Dark</string>
+    <string name="dynamic_color_title">Dynamic Color</string>
+    <string name="dynamic_color_subtitle">Adapt Material You colors from your wallpaper (Android 12+)</string>
+    <string name="amoled_dark_title">Pure Black Dark Mode</string>
+    <string name="amoled_dark_subtitle">Use pure black surfaces in dark theme</string>
+    <string name="theme_preset_label">Color Palette</string>
+    <string name="theme_preset_ocean">Ocean Blue</string>
+    <string name="theme_preset_sakura">Sakura Rose</string>
+    <string name="theme_preset_forest">Emerald Forest</string>
+    <string name="theme_preset_amber">Warm Amber</string>
+    <string name="theme_preset_slate">Mono Slate</string>
+
+    <string name="section_rendering">Rendering &amp; Performance</string>
+    <string name="renderer_backend">Backend</string>
+    <string name="renderer_auto">Auto</string>
+    <string name="renderer_opengl">OpenGL</string>
+    <string name="render_pipeline">Pipeline</string>
+    <string name="pipeline_sync">Sync</string>
+    <string name="pipeline_async">Async</string>
+    <string name="target_framerate">Target Framerate</string>
+    <string name="framerate_auto">Auto</string>
+    <string name="framerate_unlimited">Unlimited</string>
+
+    <string name="section_visual_trail">Visual &amp; Trail</string>
+    <string name="planet_trail_title">Planet Trail</string>
+    <string name="planet_trail_subtitle">Render BPM-adaptive glowing planet trails</string>
+    <string name="trail_sampling">Trail Sampling</string>
+    <string name="trail_sampling_bpm">BPM Adaptive</string>
+    <string name="trail_sampling_fixed">Fixed Step</string>
+    <string name="fps_hud_title">Performance HUD</string>
+    <string name="fps_hud_subtitle">Show real-time framerate and frame time on canvas</string>
+
+    <string name="section_audio_loading">Audio &amp; Chart Loading</string>
+    <string name="hitsounds_title">Hitsounds</string>
+    <string name="hitsounds_subtitle">Play tile hit feedback during playback</string>
+    <string name="ogg_compression_title">OGG Compression</string>
+    <string name="ogg_compression_subtitle">Decode compressed audio tracks in memory</string>
+    <string name="chart_loader">Chart Loader</string>
+    <string name="loader_sync">Sync</string>
+    <string name="loader_async">Async</string>
+
+    <string name="section_resources">Resource Files</string>
+    <string name="resource_status_title">Active Resource Source</string>
+    <string name="resource_status_external">External resource files (override bundled)</string>
+    <string name="resource_status_bundled">Bundled resource files</string>
+    <string name="resource_status_missing">Not installed</string>
+    <string name="resource_clear_override">Remove External Resource Files</string>
+    <string name="resource_clear_override_desc">Revert to bundled resources (full build only)</string>
+
+    <string name="section_about">Version &amp; Updates</string>
+    <string name="version_title">Current Version</string>
+    <string name="channel_stable">Stable</string>
+    <string name="channel_beta">Beta</string>
+    <string name="channel_alpha">Alpha</string>
+    <string name="variant_full">Full</string>
+    <string name="variant_base">Base</string>
+    <string name="check_updates_title">Check for Updates</string>
+    <string name="check_updates_idle_beta">Beta builds track both Beta and Stable releases</string>
+    <string name="check_updates_idle_stable">Stable builds track Stable releases only</string>
+    <string name="check_updates_checking">Checking GitHub Releases…</string>
+    <string name="check_updates_uptodate">You are already on the latest version</string>
+    <string name="check_updates_available">New version available: %1$s</string>
+    <string name="check_updates_open_release">View Release</string>
+    <string name="check_updates_failed">Update check failed: %1$s</string>
+
+    <!-- Zip Level Chooser & Import Error -->
+    <string name="zip_dialog_title">Choose Level in ZIP</string>
+    <string name="zip_dialog_hint">Select an .adofai file from this ZIP archive to load.</string>
+    <string name="import_error_title">Failed to Open File</string>
+    <string name="zip_no_levels_error">No .adofai chart file was found inside this ZIP archive.</string>
+</resources>

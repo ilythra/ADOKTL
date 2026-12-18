@@ -5,12 +5,25 @@ plugins {
     alias(libs.plugins.android.library)
 }
 
+val generatedBootstrapI18nDir = layout.buildDirectory.dir("generated/adoktlBootstrapI18n/kotlin")
+
+val generateBootstrapStrings by tasks.registering {
+    val bootstrapDir = rootProject.file("shared-i18n/bootstrap")
+    val outDir = generatedBootstrapI18nDir
+    inputs.dir(bootstrapDir)
+    outputs.dir(outDir)
+    doLast {
+        AdoktlPackaging.generateBootstrapStringsKt(bootstrapDir, outDir.get().asFile)
+    }
+}
+
 kotlin {
     jvm { compilations.all { kotlinOptions.jvmTarget = "17" } }
     androidTarget { compilations.all { kotlinOptions.jvmTarget = "17" } }
 
     sourceSets {
         val commonMain by getting {
+            kotlin.srcDir(generatedBootstrapI18nDir)
             dependencies {
                 implementation(project(":core"))
                 implementation(project(":render"))
@@ -31,6 +44,15 @@ kotlin {
     }
 }
 
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask<*>>().configureEach {
+    dependsOn(generateBootstrapStrings)
+}
+
+tasks.withType<Test>().configureEach {
+    systemProperty("adoktl.testAssetsDir", rootProject.file("shared-assets").absolutePath)
+    systemProperty("adoktl.testI18nDir", rootProject.file("shared-i18n/full").absolutePath)
+}
+
 android {
     namespace = "com.adoktl.ui"
     compileSdk = 35
@@ -44,4 +66,4 @@ android {
 }
 
 group = "com.adoktl"
-version = "0.1.0"
+version = project(":core").version
