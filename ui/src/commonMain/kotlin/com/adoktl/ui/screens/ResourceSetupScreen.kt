@@ -1,5 +1,9 @@
 package com.adoktl.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,10 +14,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -26,7 +28,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -37,11 +38,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -49,9 +53,12 @@ import androidx.compose.ui.unit.dp
 import com.adoktl.resources.ResourcePackManager
 import com.adoktl.resources.ResourceTransferProgress
 import com.adoktl.ui.components.CardGroupBadge
-import com.adoktl.ui.components.MaterialChoiceChips
+import com.adoktl.ui.components.ConnectedSegmentedButtons
+import com.adoktl.ui.components.ExpressiveMorphShape
+import com.adoktl.ui.components.ExpressivePillButton
 import com.adoktl.ui.i18n.LocalStrings
 import com.adoktl.ui.theme.AdoktlColors
+import com.adoktl.ui.theme.AdoktlMotion
 import com.adoktl.version.AppVersionInfo
 import com.adoktl.version.BuildVersion
 import java.util.concurrent.atomic.AtomicBoolean
@@ -161,25 +168,46 @@ fun ResourceSetupScreen(
                     .widthIn(min = 320.dp, max = 520.dp)
                     .fillMaxWidth(),
                 shape = RoundedCornerShape(28.dp),
-                color = AdoktlColors.cardItemColor,
-                tonalElevation = 2.dp
+                color = AdoktlColors.cardItemColor
             ) {
+                var emblemStep by remember { mutableIntStateOf(0) }
+                val emblemInteraction = remember { MutableInteractionSource() }
+                val emblemPressed by emblemInteraction.collectIsPressedAsState()
+                val emblemScale by animateFloatAsState(
+                    targetValue = if (emblemPressed) 0.88f else 1f,
+                    animationSpec = AdoktlMotion.fastSpatialSpec()
+                )
+                val emblemShapePos by animateFloatAsState(
+                    targetValue = emblemStep.toFloat(),
+                    animationSpec = AdoktlMotion.slowSpatialSpec()
+                )
+
                 Column(
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Surface(
-                        shape = CircleShape,
+                        shape = ExpressiveMorphShape(emblemShapePos),
                         color = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(64.dp)
+                        modifier = Modifier
+                            .size(72.dp)
+                            .graphicsLayer {
+                                scaleX = emblemScale
+                                scaleY = emblemScale
+                            }
+                            .clip(ExpressiveMorphShape(emblemShapePos))
+                            .clickable(
+                                interactionSource = emblemInteraction,
+                                indication = null
+                            ) { emblemStep++ }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Default.Inventory2,
                                 contentDescription = null,
-                                modifier = Modifier.size(30.dp)
+                                modifier = Modifier.size(32.dp)
                             )
                         }
                     }
@@ -225,51 +253,37 @@ fun ResourceSetupScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        FilledTonalButton(
+                        ExpressivePillButton(
                             onClick = { onRequestImportResource(controller) },
+                            text = strings.resourceImport,
+                            icon = Icons.Default.FolderOpen,
                             enabled = !controller.isWorking,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.FolderOpen,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(strings.resourceImport, maxLines = 1)
-                        }
+                            tonal = true,
+                            minHeight = 48.dp,
+                            modifier = Modifier.weight(1f)
+                        )
 
-                        Button(
+                        ExpressivePillButton(
                             onClick = { controller.openDownloadPrompt() },
+                            text = strings.resourceDownload,
+                            icon = Icons.Default.CloudDownload,
                             enabled = !controller.isWorking,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CloudDownload,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(strings.resourceDownload, maxLines = 1)
-                        }
+                            tonal = false,
+                            minHeight = 48.dp,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
 
                     Spacer(Modifier.height(4.dp))
 
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = RoundedCornerShape(20.dp),
+                        color = AdoktlColors.unselectedControlContainerColor.copy(alpha = 0.55f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -287,14 +301,15 @@ fun ResourceSetupScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                            MaterialChoiceChips(
+                            ConnectedSegmentedButtons(
                                 options = listOf(
                                     "auto" to strings.langAuto,
                                     "en" to strings.langEnglish,
                                     "zh-CN" to strings.langChinese
                                 ),
                                 selected = languageSetting,
-                                onSelect = onLanguageChange
+                                onSelect = onLanguageChange,
+                                showCheckWhenNoIcon = true
                             )
                         }
                     }

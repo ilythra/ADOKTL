@@ -1,5 +1,12 @@
 package com.adoktl.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -86,6 +93,7 @@ import com.adoktl.play.TimelineClip
 import com.adoktl.play.TimelineOverview
 import com.adoktl.ui.i18n.LocalStrings
 import com.adoktl.ui.i18n.Strings
+import com.adoktl.ui.theme.AdoktlMotion
 import com.adoktl.ui.theme.TimelineLaneCamera
 import com.adoktl.ui.theme.TimelineLaneFlow
 import com.adoktl.ui.theme.TimelineLaneFx
@@ -197,7 +205,15 @@ fun TimelinePanel(
         }
     }
 
-    if (collapsed) {
+    AnimatedContent(
+        targetState = collapsed,
+        modifier = modifier.animateContentSize(animationSpec = AdoktlMotion.defaultSpatialSpec()),
+        transitionSpec = {
+            fadeIn(AdoktlMotion.fastEffectsSpec()) togetherWith fadeOut(AdoktlMotion.fastEffectsSpec())
+        },
+        label = "TimelineCollapseTransition"
+    ) { isCollapsed ->
+    if (isCollapsed) {
         CollapsedTimelineBar(
             currentTime = currentTime,
             duration = duration,
@@ -211,11 +227,9 @@ fun TimelinePanel(
             onSeek = onSeek,
             onToggleManual = onToggleManual,
             onExpand = onToggleCollapse,
-            modifier = modifier
+            modifier = Modifier
         )
-        return
-    }
-
+    } else {
     val rowCounts = overview?.laneRowCounts ?: intArrayOf(1, 1, 1, 1)
     val totalSubRows = rowCounts.sum().coerceAtLeast(4)
     val lanesAreaHeightDp = lanesAreaHeightPx / density.density
@@ -250,7 +264,7 @@ fun TimelinePanel(
     }
 
     Surface(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .height(dockHeightDp.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -292,8 +306,13 @@ fun TimelinePanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                val playCorner by animateDpAsState(
+                    targetValue = if (isPlaying) 10.dp else 16.dp,
+                    animationSpec = AdoktlMotion.fastSpatialSpec()
+                )
                 FilledIconButton(
                     onClick = onTogglePlayPause,
+                    shape = RoundedCornerShape(playCorner),
                     modifier = Modifier.size(32.dp),
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = if (isPlaying) {
@@ -1143,6 +1162,8 @@ fun TimelinePanel(
             }
         }
     }
+    }
+    }
 }
 
 @Composable
@@ -1182,8 +1203,13 @@ private fun CollapsedTimelineBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                val playCorner by animateDpAsState(
+                    targetValue = if (isPlaying) 9.dp else 14.dp,
+                    animationSpec = AdoktlMotion.fastSpatialSpec()
+                )
                 FilledIconButton(
                     onClick = onTogglePlayPause,
+                    shape = RoundedCornerShape(playCorner),
                     modifier = Modifier.size(28.dp),
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = if (isPlaying) {

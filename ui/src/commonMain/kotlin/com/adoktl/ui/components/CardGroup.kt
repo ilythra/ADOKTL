@@ -1,10 +1,13 @@
 package com.adoktl.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -18,9 +21,14 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -33,15 +41,12 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,18 +56,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.adoktl.ui.theme.AdoktlColors
+import com.adoktl.ui.theme.AdoktlMotion
 import com.adoktl.ui.theme.LocalDarkMode
 import com.adoktl.ui.theme.ThemePreset
 import com.adoktl.ui.theme.presetColorScheme
 
-private val CardGroupOuterCorner = 22.dp
+private val CardGroupOuterCorner = 20.dp
 private val CardGroupInnerCorner = 4.dp
-private val CardGroupSpacing = 3.dp
+private val CardGroupSpacing = 2.dp
 
 private data class CardGroupEntry(
     val onClick: (() -> Unit)?,
@@ -152,7 +162,7 @@ fun CardGroupScope.switchItem(
     supportingContent = supportingContent,
     leadingContent = leadingContent,
     trailingContent = {
-        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+        ExpressiveSwitch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     },
     headlineContent = headlineContent
 )
@@ -165,17 +175,13 @@ fun CardGroup(
 ) {
     val scope = CardGroupScopeImpl().apply(content)
     val items = scope.items
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
+    Column(modifier = modifier.fillMaxWidth()) {
         if (title != null) {
-            Box(modifier = Modifier.padding(horizontal = 12.dp)) {
-                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.primary) {
-                    ProvideTextStyle(
-                        MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        title
-                    )
+            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.primary) {
+                ProvideTextStyle(MaterialTheme.typography.titleSmall) {
+                    Box(modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 8.dp)) {
+                        title()
+                    }
                 }
             }
         }
@@ -205,8 +211,14 @@ fun CardGroupIcon(
     containerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
     contentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer
 ) {
-    val animContainer by animateColorAsState(containerColor)
-    val animContent by animateColorAsState(contentColor)
+    val animContainer by animateColorAsState(
+        targetValue = containerColor,
+        animationSpec = AdoktlMotion.defaultEffectsSpec()
+    )
+    val animContent by animateColorAsState(
+        targetValue = contentColor,
+        animationSpec = AdoktlMotion.defaultEffectsSpec()
+    )
     Box(
         modifier = modifier
             .size(40.dp)
@@ -238,8 +250,7 @@ fun CardGroupBadge(
         Text(
             text = text,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
             maxLines = 1
         )
     }
@@ -253,8 +264,7 @@ private fun CardGroupRow(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val cornerSpec = remember { spring<androidx.compose.ui.unit.Dp>(stiffness = Spring.StiffnessMedium) }
-    val scaleSpec = remember { spring<Float>(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium) }
+    val cornerSpec = remember { AdoktlMotion.fastSpatialSpec<Dp>() }
     val topCorner by animateDpAsState(
         targetValue = if (pressed || count == 1 || index == 0) CardGroupOuterCorner else CardGroupInnerCorner,
         animationSpec = cornerSpec
@@ -262,10 +272,6 @@ private fun CardGroupRow(
     val bottomCorner by animateDpAsState(
         targetValue = if (pressed || count == 1 || index == count - 1) CardGroupOuterCorner else CardGroupInnerCorner,
         animationSpec = cornerSpec
-    )
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed && entry.onClick != null) 0.985f else 1f,
-        animationSpec = scaleSpec
     )
     val bgColor = entry.containerColor ?: AdoktlColors.cardItemColor
 
@@ -287,11 +293,14 @@ private fun CardGroupRow(
         colors = ListItemDefaults.colors(containerColor = bgColor),
         modifier = Modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            }
-            .clip(RoundedCornerShape(topStart = topCorner, topEnd = topCorner, bottomStart = bottomCorner, bottomEnd = bottomCorner))
+            .clip(
+                RoundedCornerShape(
+                    topStart = topCorner,
+                    topEnd = topCorner,
+                    bottomStart = bottomCorner,
+                    bottomEnd = bottomCorner
+                )
+            )
             .then(
                 if (entry.onClick != null) {
                     Modifier.clickable(
@@ -319,7 +328,7 @@ private fun CardGroupFormSurface(
         color = entry.containerColor ?: AdoktlColors.cardItemColor
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (entry.headlineContent != null || entry.leadingContent != null || entry.trailingContent != null) {
@@ -349,27 +358,180 @@ private fun CardGroupFormSurface(
     }
 }
 
+/**
+ * Material 3 Expressive connected choice button group modeled after RikkaHub's ConnectedChoiceButtons:
+ * selected item smoothly grows wider with spring physics, morphs into a pill, and animates its icon.
+ */
+@Composable
+fun <T> ConnectedChoiceButtons(
+    options: List<T>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    labelProvider: (T) -> String,
+    modifier: Modifier = Modifier,
+    iconProvider: ((T) -> ImageVector?)? = null,
+    showCheckWhenNoIcon: Boolean = false,
+    containerColor: Color = AdoktlColors.unselectedControlContainerColor,
+    minHeight: Dp = 46.dp
+) {
+    val pillRadius = minHeight / 2
+    val innerRadius = 8.dp
+    val pressedRadius = 10.dp
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        options.forEachIndexed { idx, option ->
+            val isSelected = option == selected
+            val interaction = remember { MutableInteractionSource() }
+            val pressed by interaction.collectIsPressedAsState()
+
+            val weight by animateFloatAsState(
+                targetValue = if (isSelected && options.size <= 4) 1.30f else 1f,
+                animationSpec = AdoktlMotion.fastSpatialSpec()
+            )
+            val startCorner by animateDpAsState(
+                targetValue = when {
+                    pressed -> pressedRadius
+                    isSelected -> pillRadius
+                    idx == 0 -> pillRadius
+                    else -> innerRadius
+                },
+                animationSpec = AdoktlMotion.fastSpatialSpec()
+            )
+            val endCorner by animateDpAsState(
+                targetValue = when {
+                    pressed -> pressedRadius
+                    isSelected -> pillRadius
+                    idx == options.lastIndex -> pillRadius
+                    else -> innerRadius
+                },
+                animationSpec = AdoktlMotion.fastSpatialSpec()
+            )
+            val bgColor by animateColorAsState(
+                targetValue = if (isSelected) MaterialTheme.colorScheme.primary else containerColor,
+                animationSpec = AdoktlMotion.defaultEffectsSpec()
+            )
+            val fgColor by animateColorAsState(
+                targetValue = if (isSelected) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                animationSpec = AdoktlMotion.defaultEffectsSpec()
+            )
+
+            val icon = iconProvider?.invoke(option) ?: if (showCheckWhenNoIcon) Icons.Default.Check else null
+
+            Surface(
+                onClick = { if (!isSelected) onSelect(option) },
+                interactionSource = interaction,
+                shape = RoundedCornerShape(
+                    topStart = startCorner,
+                    bottomStart = startCorner,
+                    topEnd = endCorner,
+                    bottomEnd = endCorner
+                ),
+                color = bgColor,
+                contentColor = fgColor,
+                modifier = Modifier
+                    .weight(weight)
+                    .defaultMinSize(minHeight = minHeight)
+                    .semantics { role = Role.RadioButton }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (icon != null) {
+                        AnimatedVisibility(
+                            visible = isSelected,
+                            enter = expandHorizontally(AdoktlMotion.fastSpatialSpec()) +
+                                fadeIn(AdoktlMotion.fastEffectsSpec()),
+                            exit = shrinkHorizontally(AdoktlMotion.fastSpatialSpec()) +
+                                fadeOut(AdoktlMotion.fastEffectsSpec())
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = fgColor
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
+                        }
+                    }
+                    Text(
+                        text = labelProvider(option),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = fgColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun <T> ConnectedSegmentedButtons(
     options: List<Pair<T, String>>,
     selected: T,
     onSelect: (T) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    iconProvider: ((T) -> ImageVector?)? = null,
+    showCheckWhenNoIcon: Boolean = false
 ) {
-    SingleChoiceSegmentedButtonRow(modifier = modifier.fillMaxWidth()) {
-        options.forEachIndexed { idx, (value, label) ->
-            SegmentedButton(
-                selected = value == selected,
-                onClick = { onSelect(value) },
-                shape = SegmentedButtonDefaults.itemShape(index = idx, count = options.size),
-                label = {
-                    Text(
-                        text = label,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            )
+    val labelMap = remember(options) { options.toMap() }
+    ConnectedChoiceButtons(
+        options = options.map { it.first },
+        selected = selected,
+        onSelect = onSelect,
+        labelProvider = { labelMap[it].orEmpty() },
+        modifier = modifier,
+        iconProvider = iconProvider,
+        showCheckWhenNoIcon = showCheckWhenNoIcon
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PresetThemeGrid(
+    selectedPresetId: String,
+    labelProvider: (ThemePreset) -> String,
+    onSelectPreset: (ThemePreset) -> Unit,
+    modifier: Modifier = Modifier,
+    columns: Int = 4
+) {
+    val presets = ThemePreset.entries
+    FlowRow(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        maxItemsInEachRow = columns
+    ) {
+        presets.forEach { preset ->
+            key(preset.id) {
+                val selected = preset.id.equals(selectedPresetId, ignoreCase = true)
+                PresetThemeSwatch(
+                    preset = preset,
+                    label = labelProvider(preset),
+                    selected = selected,
+                    onClick = { onSelectPreset(preset) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+        repeat((columns - presets.size % columns) % columns) {
+            Spacer(modifier = Modifier.weight(1f))
         }
     }
 }
@@ -388,11 +550,11 @@ fun PresetThemeSwatch(
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.92f else 1f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium)
+        animationSpec = AdoktlMotion.fastSpatialSpec()
     )
     val dotRadiusFactor by animateFloatAsState(
         targetValue = if (selected) 0.27f else 0.17f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium)
+        animationSpec = AdoktlMotion.fastSpatialSpec()
     )
 
     Column(
@@ -409,13 +571,13 @@ fun PresetThemeSwatch(
                 indication = LocalIndication.current,
                 onClick = onClick
             )
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .padding(horizontal = 6.dp, vertical = 8.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Canvas(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .size(50.dp)
+                    .size(48.dp)
             ) {
                 drawRect(color = scheme.primaryContainer, size = size)
                 drawRect(
@@ -447,7 +609,7 @@ fun PresetThemeSwatch(
             text = label,
             style = MaterialTheme.typography.labelMedium,
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -474,9 +636,19 @@ fun <T> MaterialChoiceChips(
                 selected = isSelected,
                 onClick = { onSelect(value) },
                 label = { Text(label) },
+                leadingIcon = if (isSelected) {
+                    {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(FilterChipDefaults.IconSize)
+                        )
+                    }
+                } else null,
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondaryContainer
                 )
             )
         }

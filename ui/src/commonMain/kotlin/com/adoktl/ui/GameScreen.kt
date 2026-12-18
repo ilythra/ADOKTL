@@ -1,31 +1,32 @@
 package com.adoktl.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ViewTimeline
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.adoktl.ui.components.ExpressiveBackButton
+import com.adoktl.ui.components.ExpressiveIconButton
 import com.adoktl.ui.i18n.LocalStrings
+import com.adoktl.ui.theme.AdoktlColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -45,77 +46,57 @@ fun GameScreen(
         ?: levelPath
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = AdoktlColors.pageContainerColor,
         topBar = {
             if (!controls.isFullscreen) {
                 TopAppBar(
-                title = {
-                    Text(
-                        text = displayTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = strings.back
+                    title = {
+                        Text(
+                            text = displayTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
-                    actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                ),
-                actions = {
-                    IconButton(onClick = { controls.onOpenLevel() }) {
-                        Icon(
-                            imageVector = Icons.Default.FolderOpen,
-                            contentDescription = strings.openAnotherLevel
+                    },
+                    navigationIcon = {
+                        ExpressiveBackButton(
+                            onClick = onBack,
+                            contentDescription = strings.back,
+                            modifier = Modifier.padding(start = 6.dp)
                         )
-                    }
-                    IconButton(
-                        onClick = { controls.showTimeline = !controls.showTimeline },
-                        colors = if (controls.showTimeline) {
-                            IconButtonDefaults.iconButtonColors(
-                                contentColor = MaterialTheme.colorScheme.primary
+                    },
+                    colors = AdoktlColors.topBarColors,
+                    actions = {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(end = 6.dp)
+                        ) {
+                            ExpressiveIconButton(
+                                onClick = { controls.onOpenLevel() },
+                                icon = Icons.Default.FolderOpen,
+                                contentDescription = strings.openAnotherLevel
                             )
-                        } else {
-                            IconButtonDefaults.iconButtonColors()
+                            ExpressiveIconButton(
+                                onClick = { controls.showTimeline = !controls.showTimeline },
+                                icon = Icons.Default.ViewTimeline,
+                                contentDescription = if (controls.showTimeline) strings.hideTimeline else strings.showTimeline,
+                                selected = controls.showTimeline
+                            )
+                            ExpressiveIconButton(
+                                onClick = { controls.onToggleFullscreen() },
+                                icon = if (controls.isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                                contentDescription = if (controls.isFullscreen) strings.exitFullscreen else strings.fullscreen
+                            )
+                            ExpressiveIconButton(
+                                onClick = { controls.onOpenSettings() },
+                                icon = Icons.Default.Settings,
+                                contentDescription = strings.settings
+                            )
                         }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ViewTimeline,
-                            contentDescription = if (controls.showTimeline) strings.hideTimeline else strings.showTimeline
-                        )
                     }
-                    IconButton(onClick = { controls.onToggleFullscreen() }) {
-                        Icon(
-                            imageVector = if (controls.isFullscreen) {
-                                Icons.Default.FullscreenExit
-                            } else {
-                                Icons.Default.Fullscreen
-                            },
-                            contentDescription = if (controls.isFullscreen) {
-                                strings.exitFullscreen
-                            } else {
-                                strings.fullscreen
-                            }
-                        )
-                    }
-                    IconButton(onClick = { controls.onOpenSettings() }) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = strings.settings
-                        )
-                    }
-                }
-            )
+                )
             }
         }
     ) { padding ->

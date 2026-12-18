@@ -2,8 +2,7 @@ package com.adoktl.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -13,11 +12,14 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -27,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import com.adoktl.resources.ResourcePackManager
 import com.adoktl.settings.AppSettings
 import com.adoktl.settings.SettingsStore
@@ -35,6 +38,7 @@ import com.adoktl.ui.i18n.resolveStrings
 import com.adoktl.ui.screens.ResourceSetupScreen
 import com.adoktl.ui.screens.SettingsScreen
 import com.adoktl.ui.theme.ADOKTLTheme
+import com.adoktl.ui.theme.AdoktlMotion
 
 sealed class Screen {
     data object Welcome : Screen()
@@ -165,11 +169,34 @@ fun ADOKTLApp(
                 color = MaterialTheme.colorScheme.background
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
+                    val settingsVisible = resourceState.isReady && showSettings
+                    val mainContainerScale by animateFloatAsState(
+                        targetValue = if (settingsVisible) 0.90f else 1f,
+                        animationSpec = AdoktlMotion.defaultSpatialSpec()
+                    )
+                    val mainContainerAlpha by animateFloatAsState(
+                        targetValue = if (settingsVisible) 0.55f else 1f,
+                        animationSpec = AdoktlMotion.defaultEffectsSpec()
+                    )
+                    val mainContainerShiftFraction by animateFloatAsState(
+                        targetValue = if (settingsVisible) -0.18f else 0f,
+                        animationSpec = AdoktlMotion.defaultSpatialSpec()
+                    )
+
                     AnimatedContent(
                         targetState = resourceState.isReady,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = mainContainerScale
+                                scaleY = mainContainerScale
+                                alpha = mainContainerAlpha
+                                translationX = size.width * mainContainerShiftFraction
+                            },
                         transitionSpec = {
-                            (fadeIn(tween(240)) + scaleIn(initialScale = 0.97f, animationSpec = tween(240))) togetherWith
-                                fadeOut(tween(180))
+                            (fadeIn(AdoktlMotion.defaultEffectsSpec()) +
+                                scaleIn(initialScale = 0.95f, animationSpec = AdoktlMotion.defaultSpatialSpec())) togetherWith
+                                fadeOut(AdoktlMotion.fastEffectsSpec())
                         },
                         label = "ResourceGateTransition"
                     ) { isReady ->
@@ -203,23 +230,30 @@ fun ADOKTLApp(
                                     }
                                     val forward = depth(targetState) >= depth(initialState)
                                     if (forward) {
-                                        (slideInHorizontally(
-                                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
-                                            initialOffsetX = { (it * 0.25f).toInt() }
-                                        ) + fadeIn(tween(240)) + scaleIn(initialScale = 0.96f, animationSpec = tween(240))) togetherWith
-                                            (slideOutHorizontally(
-                                                animationSpec = tween(200),
-                                                targetOffsetX = { -(it * 0.14f).toInt() }
-                                            ) + fadeOut(tween(180)))
+                                        slideInHorizontally(
+                                            animationSpec = AdoktlMotion.defaultSpatialSpec(),
+                                            initialOffsetX = { it }
+                                        ) togetherWith (
+                                            slideOutHorizontally(
+                                                animationSpec = AdoktlMotion.defaultSpatialSpec(),
+                                                targetOffsetX = { -it / 3 }
+                                            ) + scaleOut(
+                                                animationSpec = AdoktlMotion.defaultSpatialSpec(),
+                                                targetScale = 0.86f
+                                            ) + fadeOut(AdoktlMotion.defaultEffectsSpec())
+                                        )
                                     } else {
                                         (slideInHorizontally(
-                                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
-                                            initialOffsetX = { -(it * 0.20f).toInt() }
-                                        ) + fadeIn(tween(240))) togetherWith
-                                            (slideOutHorizontally(
-                                                animationSpec = tween(220),
-                                                targetOffsetX = { (it * 0.25f).toInt() }
-                                            ) + fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = tween(180)))
+                                            animationSpec = AdoktlMotion.defaultSpatialSpec(),
+                                            initialOffsetX = { -it / 3 }
+                                        ) + scaleIn(
+                                            animationSpec = AdoktlMotion.defaultSpatialSpec(),
+                                            initialScale = 0.86f
+                                        ) + fadeIn(AdoktlMotion.defaultEffectsSpec())) togetherWith
+                                            slideOutHorizontally(
+                                                animationSpec = AdoktlMotion.defaultSpatialSpec(),
+                                                targetOffsetX = { it }
+                                            )
                                     }
                                 },
                                 label = "MainScreenTransition"
@@ -260,15 +294,15 @@ fun ADOKTLApp(
                     }
 
                     AnimatedVisibility(
-                        visible = resourceState.isReady && showSettings,
+                        visible = settingsVisible,
                         enter = slideInHorizontally(
-                            animationSpec = spring(dampingRatio = 0.9f, stiffness = 440f),
-                            initialOffsetX = { (it * 0.35f).toInt() }
-                        ) + fadeIn(tween(220)),
+                            animationSpec = AdoktlMotion.defaultSpatialSpec(),
+                            initialOffsetX = { it }
+                        ) + fadeIn(AdoktlMotion.fastEffectsSpec()),
                         exit = slideOutHorizontally(
-                            animationSpec = tween(200),
-                            targetOffsetX = { (it * 0.35f).toInt() }
-                        ) + fadeOut(tween(180))
+                            animationSpec = AdoktlMotion.defaultSpatialSpec(),
+                            targetOffsetX = { it }
+                        ) + fadeOut(AdoktlMotion.fastEffectsSpec())
                     ) {
                         SettingsScreen(
                             settings = appSettings,
@@ -307,10 +341,18 @@ fun ADOKTLApp(
                         val displayErr = if (rawErr == "NO_LEVELS_IN_ZIP") strings.zipNoLevelsError else rawErr
                         AlertDialog(
                             onDismissRequest = { openErrorMessage = null },
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Default.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            },
                             title = { Text(strings.importErrorTitle) },
                             text = { Text(displayErr) },
                             confirmButton = {
-                                TextButton(onClick = { openErrorMessage = null }) {
+                                FilledTonalButton(onClick = { openErrorMessage = null }) {
                                     Text(strings.close)
                                 }
                             }

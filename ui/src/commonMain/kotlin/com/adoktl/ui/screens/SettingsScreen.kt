@@ -1,11 +1,7 @@
 package com.adoktl.ui.screens
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -13,13 +9,12 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,14 +23,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Animation
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.Contrast
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Description
@@ -44,6 +37,7 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
@@ -52,7 +46,6 @@ import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -63,11 +56,13 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalUriHandler
@@ -80,14 +75,18 @@ import com.adoktl.settings.AppSettings
 import com.adoktl.ui.components.CardGroup
 import com.adoktl.ui.components.CardGroupBadge
 import com.adoktl.ui.components.CardGroupIcon
+import com.adoktl.ui.components.ConnectedChoiceButtons
 import com.adoktl.ui.components.ConnectedSegmentedButtons
+import com.adoktl.ui.components.ExpressiveBackButton
+import com.adoktl.ui.components.ExpressiveMorphShape
 import com.adoktl.ui.components.MaterialChoiceChips
-import com.adoktl.ui.components.PresetThemeSwatch
+import com.adoktl.ui.components.PresetThemeGrid
 import com.adoktl.ui.components.switchItem
 import com.adoktl.ui.i18n.LocalStrings
 import com.adoktl.ui.i18n.languageDisplayName
 import com.adoktl.ui.i18n.matchAvailableLanguage
 import com.adoktl.ui.theme.AdoktlColors
+import com.adoktl.ui.theme.AdoktlMotion
 import com.adoktl.ui.theme.ThemePreset
 import com.adoktl.ui.theme.supportsDynamicColor
 import com.adoktl.version.BuildVersion
@@ -105,7 +104,7 @@ private enum class SettingsPage {
     ABOUT
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
@@ -119,7 +118,7 @@ fun SettingsScreen(
     val transferController = remember { ResourceTransferController() }
     var updateState by remember { mutableStateOf<UpdateCheckResult>(UpdateCheckResult.Idle) }
     var subPage by remember { mutableStateOf(SettingsPage.HOME) }
-    var aboutEmblemToggled by remember { mutableStateOf(false) }
+    var aboutEmblemStep by remember { mutableIntStateOf(0) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     fun triggerUpdateCheck() {
@@ -199,6 +198,18 @@ fun SettingsScreen(
         strings.variantBase
     }
 
+    fun colorModeIcon(mode: String) = when (mode.lowercase()) {
+        "light" -> Icons.Default.LightMode
+        "dark" -> Icons.Default.DarkMode
+        else -> Icons.Default.BrightnessAuto
+    }
+
+    fun colorModeLabel(mode: String) = when (mode.lowercase()) {
+        "light" -> strings.colorModeLight
+        "dark" -> strings.colorModeDark
+        else -> strings.colorModeSystem
+    }
+
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = AdoktlColors.pageContainerColor,
@@ -207,7 +218,9 @@ fun SettingsScreen(
                 title = {
                     AnimatedContent(
                         targetState = currentTitle,
-                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                        transitionSpec = {
+                            fadeIn(AdoktlMotion.fastEffectsSpec()) togetherWith fadeOut(AdoktlMotion.fastEffectsSpec())
+                        },
                         label = "SettingsTitleTransition"
                     ) { titleText ->
                         Text(
@@ -218,20 +231,17 @@ fun SettingsScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(
+                    ExpressiveBackButton(
                         onClick = {
                             if (subPage != SettingsPage.HOME) {
                                 subPage = SettingsPage.HOME
                             } else {
                                 onBack()
                             }
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = strings.back
-                        )
-                    }
+                        },
+                        contentDescription = strings.back,
+                        modifier = Modifier.padding(start = 6.dp)
+                    )
                 },
                 scrollBehavior = scrollBehavior,
                 colors = AdoktlColors.topBarColors
@@ -252,65 +262,88 @@ fun SettingsScreen(
                 transitionSpec = {
                     val toSubPage = targetState != SettingsPage.HOME && initialState == SettingsPage.HOME
                     if (toSubPage) {
-                        (slideInHorizontally(
-                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 430f),
-                            initialOffsetX = { (it * 0.25f).toInt() }
-                        ) + fadeIn(tween(220)) + scaleIn(initialScale = 0.97f, animationSpec = tween(220))) togetherWith
-                            (slideOutHorizontally(
-                                animationSpec = tween(190),
-                                targetOffsetX = { -(it * 0.14f).toInt() }
-                            ) + fadeOut(tween(170)))
+                        slideInHorizontally(
+                            animationSpec = AdoktlMotion.defaultSpatialSpec(),
+                            initialOffsetX = { it }
+                        ) togetherWith (
+                            slideOutHorizontally(
+                                animationSpec = AdoktlMotion.defaultSpatialSpec(),
+                                targetOffsetX = { -it / 3 }
+                            ) + scaleOut(
+                                animationSpec = AdoktlMotion.defaultSpatialSpec(),
+                                targetScale = 0.86f
+                            ) + fadeOut(AdoktlMotion.defaultEffectsSpec())
+                        )
                     } else {
                         (slideInHorizontally(
-                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 430f),
-                            initialOffsetX = { -(it * 0.20f).toInt() }
-                        ) + fadeIn(tween(220))) togetherWith
-                            (slideOutHorizontally(
-                                animationSpec = tween(210),
-                                targetOffsetX = { (it * 0.25f).toInt() }
-                            ) + fadeOut(tween(170)) + scaleOut(targetScale = 0.97f, animationSpec = tween(170)))
+                            animationSpec = AdoktlMotion.defaultSpatialSpec(),
+                            initialOffsetX = { -it / 3 }
+                        ) + scaleIn(
+                            animationSpec = AdoktlMotion.defaultSpatialSpec(),
+                            initialScale = 0.86f
+                        ) + fadeIn(AdoktlMotion.defaultEffectsSpec())) togetherWith
+                            slideOutHorizontally(
+                                animationSpec = AdoktlMotion.defaultSpatialSpec(),
+                                targetOffsetX = { it }
+                            )
                     }
                 },
                 label = "SettingsSubPageTransition"
             ) { page ->
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     when (page) {
                         SettingsPage.HOME -> {
-                            item("categories_core") {
+                            item("home_general") {
                                 val primaryBg = MaterialTheme.colorScheme.primaryContainer
                                 val primaryFg = MaterialTheme.colorScheme.onPrimaryContainer
-                                val secondaryBg = MaterialTheme.colorScheme.secondaryContainer
-                                val secondaryFg = MaterialTheme.colorScheme.onSecondaryContainer
-                                val tertiaryBg = MaterialTheme.colorScheme.tertiaryContainer
-                                val tertiaryFg = MaterialTheme.colorScheme.onTertiaryContainer
+                                CardGroup(title = { Text(strings.sectionGeneral) }) {
+                                    formItem(
+                                        leadingContent = {
+                                            CardGroupIcon(
+                                                colorModeIcon(settings.colorMode),
+                                                containerColor = primaryBg,
+                                                contentColor = primaryFg
+                                            )
+                                        },
+                                        headlineContent = { Text(strings.colorModeLabel) }
+                                    ) {
+                                        ConnectedChoiceButtons(
+                                            options = listOf("system", "light", "dark"),
+                                            selected = settings.colorMode.lowercase().let {
+                                                if (it == "light" || it == "dark") it else "system"
+                                            },
+                                            onSelect = { onUpdateSettings(settings.copy(colorMode = it)) },
+                                            labelProvider = ::colorModeLabel,
+                                            iconProvider = ::colorModeIcon
+                                        )
+                                    }
 
-                                CardGroup {
                                     item(
                                         onClick = { subPage = SettingsPage.APPEARANCE },
                                         leadingContent = {
                                             CardGroupIcon(Icons.Default.Palette, containerColor = primaryBg, contentColor = primaryFg)
                                         },
-                                        supportingContent = { Text("$languageSummary · $colorModeSummary") },
-                                        trailingContent = {
-                                            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
+                                        supportingContent = { Text("$languageSummary · $colorModeSummary") }
                                     ) {
                                         Text(strings.sectionGeneral)
                                     }
+                                }
+                            }
 
+                            item("home_engine") {
+                                val secondaryBg = MaterialTheme.colorScheme.secondaryContainer
+                                val secondaryFg = MaterialTheme.colorScheme.onSecondaryContainer
+                                CardGroup(title = { Text(strings.sectionRendering) }) {
                                     item(
                                         onClick = { subPage = SettingsPage.RENDERING },
                                         leadingContent = {
                                             CardGroupIcon(Icons.Default.Tune, containerColor = secondaryBg, contentColor = secondaryFg)
                                         },
-                                        supportingContent = { Text("$rendererSummary · $pipelineSummary · $framerateSummary") },
-                                        trailingContent = {
-                                            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
+                                        supportingContent = { Text("$rendererSummary · $pipelineSummary · $framerateSummary") }
                                     ) {
                                         Text(strings.sectionRendering)
                                     }
@@ -318,7 +351,7 @@ fun SettingsScreen(
                                     item(
                                         onClick = { subPage = SettingsPage.VISUAL },
                                         leadingContent = {
-                                            CardGroupIcon(Icons.Default.Animation, containerColor = tertiaryBg, contentColor = tertiaryFg)
+                                            CardGroupIcon(Icons.Default.Animation, containerColor = secondaryBg, contentColor = secondaryFg)
                                         },
                                         supportingContent = {
                                             val trailSummary = if (settings.showTrail) {
@@ -331,9 +364,6 @@ fun SettingsScreen(
                                                 if (settings.showStats) add(strings.fpsHudTitle)
                                             }
                                             if (parts.isNotEmpty()) Text(parts.joinToString(" · "))
-                                        },
-                                        trailingContent = {
-                                            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     ) {
                                         Text(strings.sectionVisualTrail)
@@ -342,14 +372,11 @@ fun SettingsScreen(
                                     item(
                                         onClick = { subPage = SettingsPage.AUDIO },
                                         leadingContent = {
-                                            CardGroupIcon(Icons.Default.GraphicEq, containerColor = primaryBg, contentColor = primaryFg)
+                                            CardGroupIcon(Icons.Default.GraphicEq, containerColor = secondaryBg, contentColor = secondaryFg)
                                         },
                                         supportingContent = {
                                             val loaderLabel = if (settings.loadMethod == "sync") strings.loaderSync else strings.loaderAsync
                                             Text("${strings.chartLoader}: $loaderLabel")
-                                        },
-                                        trailingContent = {
-                                            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     ) {
                                         Text(strings.sectionAudioLoading)
@@ -357,30 +384,19 @@ fun SettingsScreen(
                                 }
                             }
 
-                            item("categories_system") {
-                                val secondaryBg = MaterialTheme.colorScheme.secondaryContainer
-                                val secondaryFg = MaterialTheme.colorScheme.onSecondaryContainer
+                            item("home_system") {
                                 val tertiaryBg = MaterialTheme.colorScheme.tertiaryContainer
                                 val tertiaryFg = MaterialTheme.colorScheme.onTertiaryContainer
-
-                                CardGroup {
+                                CardGroup(title = { Text(strings.sectionAbout) }) {
                                     item(
                                         onClick = { subPage = SettingsPage.RESOURCES },
                                         leadingContent = {
-                                            CardGroupIcon(Icons.Default.Inventory2, containerColor = secondaryBg, contentColor = secondaryFg)
+                                            CardGroupIcon(Icons.Default.Inventory2, containerColor = tertiaryBg, contentColor = tertiaryFg)
                                         },
                                         supportingContent = { Text(sourceSummary) },
-                                        trailingContent = {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                if (resourceState.versionTag.isNotBlank()) {
-                                                    CardGroupBadge(text = resourceState.versionTag)
-                                                }
-                                                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            }
-                                        }
+                                        trailingContent = if (resourceState.versionTag.isNotBlank()) {
+                                            { CardGroupBadge(text = resourceState.versionTag) }
+                                        } else null
                                     ) {
                                         Text(strings.sectionResources)
                                     }
@@ -392,9 +408,6 @@ fun SettingsScreen(
                                         },
                                         supportingContent = {
                                             Text("${BuildVersion.DISPLAY_VERSION} · $channelSummary · $variantSummary")
-                                        },
-                                        trailingContent = {
-                                            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     ) {
                                         Text(strings.sectionAbout)
@@ -416,7 +429,8 @@ fun SettingsScreen(
                                             ConnectedSegmentedButtons(
                                                 options = languageOptions,
                                                 selected = selectedLanguageOption,
-                                                onSelect = { onUpdateSettings(settings.copy(language = it)) }
+                                                onSelect = { onUpdateSettings(settings.copy(language = it)) },
+                                                showCheckWhenNoIcon = true
                                             )
                                         } else {
                                             MaterialChoiceChips(
@@ -427,17 +441,23 @@ fun SettingsScreen(
                                         }
                                     }
                                     formItem(
-                                        leadingContent = { CardGroupIcon(Icons.Default.DarkMode, containerColor = badgeBg, contentColor = badgeFg) },
+                                        leadingContent = {
+                                            CardGroupIcon(
+                                                colorModeIcon(settings.colorMode),
+                                                containerColor = badgeBg,
+                                                contentColor = badgeFg
+                                            )
+                                        },
                                         headlineContent = { Text(strings.colorModeLabel) }
                                     ) {
-                                        ConnectedSegmentedButtons(
-                                            options = listOf(
-                                                "system" to strings.colorModeSystem,
-                                                "light" to strings.colorModeLight,
-                                                "dark" to strings.colorModeDark
-                                            ),
-                                            selected = settings.colorMode,
-                                            onSelect = { onUpdateSettings(settings.copy(colorMode = it)) }
+                                        ConnectedChoiceButtons(
+                                            options = listOf("system", "light", "dark"),
+                                            selected = settings.colorMode.lowercase().let {
+                                                if (it == "light" || it == "dark") it else "system"
+                                            },
+                                            onSelect = { onUpdateSettings(settings.copy(colorMode = it)) },
+                                            labelProvider = ::colorModeLabel,
+                                            iconProvider = ::colorModeIcon
                                         )
                                     }
                                 }
@@ -463,27 +483,21 @@ fun SettingsScreen(
                                             leadingContent = { CardGroupIcon(Icons.Default.Palette, containerColor = badgeBg, contentColor = badgeFg) },
                                             headlineContent = { Text(strings.themePresetLabel) }
                                         ) {
-                                            FlowRow(
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                ThemePreset.entries.forEach { preset ->
-                                                    val selected = preset.id.equals(settings.themePreset, ignoreCase = true)
-                                                    val label = when (preset) {
+                                            PresetThemeGrid(
+                                                selectedPresetId = settings.themePreset,
+                                                labelProvider = { preset ->
+                                                    when (preset) {
                                                         ThemePreset.OCEAN -> strings.themePresetOcean
                                                         ThemePreset.SAKURA -> strings.themePresetSakura
                                                         ThemePreset.FOREST -> strings.themePresetForest
                                                         ThemePreset.AMBER -> strings.themePresetAmber
                                                         ThemePreset.SLATE -> strings.themePresetSlate
                                                     }
-                                                    PresetThemeSwatch(
-                                                        preset = preset,
-                                                        label = label,
-                                                        selected = selected,
-                                                        onClick = { onUpdateSettings(settings.copy(themePreset = preset.id)) }
-                                                    )
+                                                },
+                                                onSelectPreset = { preset ->
+                                                    onUpdateSettings(settings.copy(themePreset = preset.id))
                                                 }
-                                            }
+                                            )
                                         }
                                     }
                                     switchItem(
@@ -509,7 +523,8 @@ fun SettingsScreen(
                                         ConnectedSegmentedButtons(
                                             options = listOf("auto" to strings.rendererAuto, "opengl" to strings.rendererOpenGl),
                                             selected = settings.renderer,
-                                            onSelect = { onUpdateSettings(settings.copy(renderer = it)) }
+                                            onSelect = { onUpdateSettings(settings.copy(renderer = it)) },
+                                            showCheckWhenNoIcon = true
                                         )
                                     }
                                     formItem(
@@ -519,7 +534,8 @@ fun SettingsScreen(
                                         ConnectedSegmentedButtons(
                                             options = listOf("sync" to strings.pipelineSync, "async" to strings.pipelineAsync),
                                             selected = settings.renderMethod,
-                                            onSelect = { onUpdateSettings(settings.copy(renderMethod = it)) }
+                                            onSelect = { onUpdateSettings(settings.copy(renderMethod = it)) },
+                                            showCheckWhenNoIcon = true
                                         )
                                     }
                                     formItem(
@@ -547,8 +563,8 @@ fun SettingsScreen(
 
                         SettingsPage.VISUAL -> {
                             item("visual_settings") {
-                                val badgeBg = MaterialTheme.colorScheme.tertiaryContainer
-                                val badgeFg = MaterialTheme.colorScheme.onTertiaryContainer
+                                val badgeBg = MaterialTheme.colorScheme.secondaryContainer
+                                val badgeFg = MaterialTheme.colorScheme.onSecondaryContainer
                                 CardGroup {
                                     switchItem(
                                         checked = settings.showTrail,
@@ -568,7 +584,8 @@ fun SettingsScreen(
                                                     "fixed" to strings.trailSamplingFixed
                                                 ),
                                                 selected = settings.trailSampleMode,
-                                                onSelect = { onUpdateSettings(settings.copy(trailSampleMode = it)) }
+                                                onSelect = { onUpdateSettings(settings.copy(trailSampleMode = it)) },
+                                                showCheckWhenNoIcon = true
                                             )
                                         }
                                     }
@@ -585,8 +602,8 @@ fun SettingsScreen(
 
                         SettingsPage.AUDIO -> {
                             item("audio_settings") {
-                                val badgeBg = MaterialTheme.colorScheme.primaryContainer
-                                val badgeFg = MaterialTheme.colorScheme.onPrimaryContainer
+                                val badgeBg = MaterialTheme.colorScheme.secondaryContainer
+                                val badgeFg = MaterialTheme.colorScheme.onSecondaryContainer
                                 CardGroup {
                                     switchItem(
                                         checked = settings.hitsoundEnabled,
@@ -609,7 +626,8 @@ fun SettingsScreen(
                                         ConnectedSegmentedButtons(
                                             options = listOf("sync" to strings.loaderSync, "async" to strings.loaderAsync),
                                             selected = if (settings.loadMethod == "sync") "sync" else "async",
-                                            onSelect = { onUpdateSettings(settings.copy(loadMethod = it)) }
+                                            onSelect = { onUpdateSettings(settings.copy(loadMethod = it)) },
+                                            showCheckWhenNoIcon = true
                                         )
                                     }
                                 }
@@ -618,8 +636,8 @@ fun SettingsScreen(
 
                         SettingsPage.RESOURCES -> {
                             item("resource_settings") {
-                                val badgeBg = MaterialTheme.colorScheme.secondaryContainer
-                                val badgeFg = MaterialTheme.colorScheme.onSecondaryContainer
+                                val badgeBg = MaterialTheme.colorScheme.tertiaryContainer
+                                val badgeFg = MaterialTheme.colorScheme.onTertiaryContainer
                                 CardGroup {
                                     item(
                                         leadingContent = { CardGroupIcon(Icons.Default.Inventory2, containerColor = badgeBg, contentColor = badgeFg) },
@@ -664,44 +682,47 @@ fun SettingsScreen(
                                 val emblemInteraction = remember { MutableInteractionSource() }
                                 val emblemPressed by emblemInteraction.collectIsPressedAsState()
                                 val emblemScale by animateFloatAsState(
-                                    targetValue = if (emblemPressed) 0.92f else 1f,
-                                    animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium)
+                                    targetValue = if (emblemPressed) 0.88f else 1f,
+                                    animationSpec = AdoktlMotion.fastSpatialSpec()
                                 )
-                                val emblemCorner by animateDpAsState(
-                                    targetValue = if (aboutEmblemToggled) 20.dp else 36.dp,
-                                    animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow)
+                                val shapePos by animateFloatAsState(
+                                    targetValue = aboutEmblemStep.toFloat(),
+                                    animationSpec = AdoktlMotion.slowSpatialSpec()
                                 )
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 8.dp),
+                                        .padding(vertical = 12.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     Surface(
-                                        onClick = { aboutEmblemToggled = !aboutEmblemToggled },
-                                        interactionSource = emblemInteraction,
-                                        shape = RoundedCornerShape(emblemCorner),
+                                        shape = ExpressiveMorphShape(shapePos),
                                         color = MaterialTheme.colorScheme.primaryContainer,
                                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                         modifier = Modifier
-                                            .size(72.dp)
+                                            .size(112.dp)
                                             .graphicsLayer {
                                                 scaleX = emblemScale
                                                 scaleY = emblemScale
                                             }
+                                            .clip(ExpressiveMorphShape(shapePos))
+                                            .clickable(
+                                                interactionSource = emblemInteraction,
+                                                indication = null
+                                            ) { aboutEmblemStep++ }
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
                                                 imageVector = Icons.Default.MusicNote,
                                                 contentDescription = null,
-                                                modifier = Modifier.size(34.dp)
+                                                modifier = Modifier.size(48.dp)
                                             )
                                         }
                                     }
                                     Text(
                                         text = strings.appTitle,
-                                        style = MaterialTheme.typography.titleLarge,
+                                        style = MaterialTheme.typography.headlineMedium,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(

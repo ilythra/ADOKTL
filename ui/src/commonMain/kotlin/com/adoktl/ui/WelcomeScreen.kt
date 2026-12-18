@@ -1,8 +1,7 @@
 package com.adoktl.ui
 
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -10,27 +9,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -40,9 +33,12 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
@@ -53,8 +49,12 @@ import com.adoktl.resources.ResourceSource
 import com.adoktl.ui.components.CardGroup
 import com.adoktl.ui.components.CardGroupBadge
 import com.adoktl.ui.components.CardGroupIcon
+import com.adoktl.ui.components.ExpressiveIconButton
+import com.adoktl.ui.components.ExpressiveMorphShape
+import com.adoktl.ui.components.ExpressivePillButton
 import com.adoktl.ui.i18n.LocalStrings
 import com.adoktl.ui.theme.AdoktlColors
+import com.adoktl.ui.theme.AdoktlMotion
 import com.adoktl.version.BuildVersion
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -68,6 +68,18 @@ fun WelcomeScreen(
     val strings = LocalStrings.current
     val resourceState by ResourcePackManager.state.collectAsState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+
+    var heroEmblemStep by remember { mutableIntStateOf(0) }
+    val heroEmblemInteraction = remember { MutableInteractionSource() }
+    val heroEmblemPressed by heroEmblemInteraction.collectIsPressedAsState()
+    val heroEmblemScale by animateFloatAsState(
+        targetValue = if (heroEmblemPressed) 0.88f else 1f,
+        animationSpec = AdoktlMotion.fastSpatialSpec()
+    )
+    val heroShapePos by animateFloatAsState(
+        targetValue = heroEmblemStep.toFloat(),
+        animationSpec = AdoktlMotion.slowSpatialSpec()
+    )
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -87,7 +99,7 @@ fun WelcomeScreen(
                     val badgePressed by badgeInteraction.collectIsPressedAsState()
                     val badgeScale by animateFloatAsState(
                         targetValue = if (badgePressed) 0.94f else 1f,
-                        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)
+                        animationSpec = AdoktlMotion.fastSpatialSpec()
                     )
                     Surface(
                         onClick = onOpenSettings,
@@ -109,12 +121,13 @@ fun WelcomeScreen(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = strings.settings
-                        )
-                    }
+                    ExpressiveIconButton(
+                        onClick = onOpenSettings,
+                        icon = Icons.Default.Settings,
+                        contentDescription = strings.settings,
+                        containerColor = AdoktlColors.cardItemColor,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    )
                 },
                 scrollBehavior = scrollBehavior,
                 colors = AdoktlColors.topBarColors
@@ -131,18 +144,17 @@ fun WelcomeScreen(
                 modifier = Modifier
                     .widthIn(max = 720.dp)
                     .fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
             ) {
                 item("hero") {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(24.dp),
-                        color = AdoktlColors.cardItemColor,
-                        tonalElevation = 1.dp
+                        color = AdoktlColors.cardItemColor
                     ) {
                         Column(
-                            modifier = Modifier.padding(22.dp),
+                            modifier = Modifier.padding(20.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             Row(
@@ -150,10 +162,20 @@ fun WelcomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = ExpressiveMorphShape(heroShapePos),
                                     color = MaterialTheme.colorScheme.primaryContainer,
                                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(52.dp)
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .graphicsLayer {
+                                            scaleX = heroEmblemScale
+                                            scaleY = heroEmblemScale
+                                        }
+                                        .clip(ExpressiveMorphShape(heroShapePos))
+                                        .clickable(
+                                            interactionSource = heroEmblemInteraction,
+                                            indication = null
+                                        ) { heroEmblemStep++ }
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
@@ -167,12 +189,32 @@ fun WelcomeScreen(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Text(
-                                        text = strings.welcomeSubtitle,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = strings.welcomeSubtitle,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (resourceState.source == ResourceSource.EXTERNAL ||
+                                            resourceState.source == ResourceSource.BUNDLED
+                                        ) {
+                                            val badgeText = if (resourceState.source == ResourceSource.EXTERNAL) {
+                                                strings.resourceBadgeExternal
+                                            } else {
+                                                strings.resourceBadgeBundled
+                                            }
+                                            CardGroupBadge(
+                                                text = badgeText,
+                                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                            )
+                                        }
+                                    }
                                     Text(
                                         text = strings.openLevelSubtitle,
                                         style = MaterialTheme.typography.bodySmall,
@@ -181,55 +223,13 @@ fun WelcomeScreen(
                                 }
                             }
 
-                            Row(
+                            ExpressivePillButton(
+                                onClick = onOpenLevel,
+                                text = strings.openLevel,
+                                icon = Icons.Default.FolderOpen,
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                val ctaInteraction = remember { MutableInteractionSource() }
-                                val ctaPressed by ctaInteraction.collectIsPressedAsState()
-                                val ctaScale by animateFloatAsState(
-                                    targetValue = if (ctaPressed) 0.97f else 1f,
-                                    animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)
-                                )
-                                Button(
-                                    onClick = onOpenLevel,
-                                    interactionSource = ctaInteraction,
-                                    shape = CircleShape,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(50.dp)
-                                        .graphicsLayer {
-                                            scaleX = ctaScale
-                                            scaleY = ctaScale
-                                        }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.FolderOpen,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = strings.openLevel,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-
-                            if (resourceState.source == ResourceSource.EXTERNAL || resourceState.source == ResourceSource.BUNDLED) {
-                                val badgeText = if (resourceState.source == ResourceSource.EXTERNAL) {
-                                    strings.resourceBadgeExternal
-                                } else {
-                                    strings.resourceBadgeBundled
-                                }
-                                CardGroupBadge(
-                                    text = badgeText,
-                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer
-                                )
-                            }
+                                minHeight = 52.dp
+                            )
                         }
                     }
                 }
@@ -273,14 +273,7 @@ fun WelcomeScreen(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                         }
-                                    } else null,
-                                    trailingContent = {
-                                        Icon(
-                                            imageVector = Icons.Default.ChevronRight,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
+                                    } else null
                                 ) {
                                     Text(
                                         text = cleanTitle,
