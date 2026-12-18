@@ -716,13 +716,13 @@ object GlFilterShaders {
             fragColor = vec4(mix(c.rgb, 1.0 - c.rgb, k), c.a);
         """)
         "Contrast" -> frag(profile, """
-            float ct = clamp(uParam0.x, 0.0, 2.5);
+            float ct = clamp(uParam0.x, -10.0, 10.0);
             fragColor = vec4(clamp((c.rgb - 0.5) * ct + 0.5, 0.0, 1.0), c.a);
         """)
         "BrightContrastSat" -> frag(profile, """
-            float br = clamp(uParam0.x, 0.0, 4.0);
-            float sat = clamp(uParam0.y, 0.0, 4.0);
-            float ct = clamp(uParam0.z, 0.0, 4.0);
+            float br = clamp(uParam0.x, 0.0, 10.0);
+            float sat = clamp(uParam0.y, -10.0, 10.0);
+            float ct = clamp(uParam0.z, -10.0, 10.0);
             vec3 rgb = c.rgb * br;
             float lum = dot(rgb, vec3(0.299, 0.587, 0.114));
             rgb = mix(vec3(lum), rgb, sat);

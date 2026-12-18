@@ -131,6 +131,11 @@ class FilterAndDecorationRenderTest {
             assertNotEquals("Passthrough", resolved, "$filterName should not fall back to Passthrough")
             assertEquals(expectedKey, resolved)
         }
+
+        val contrastSrc = GlFilterShaders.fragmentSource("Contrast")
+        val bcsSrc = GlFilterShaders.fragmentSource("BrightContrastSat")
+        assertTrue(!contrastSrc.contains("clamp(uParam0.x, 0.0"), "Contrast must allow negative values for inversion")
+        assertTrue(!bcsSrc.contains("clamp(uParam0.z, 0.0"), "BrightContrastSat must allow negative contrast")
     }
 
     @Test

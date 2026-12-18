@@ -208,4 +208,31 @@ class FilterAndObjectDecorationTest {
         assertTrue(abs(pl2.g - 1f) < 0.02f && pl2.r < 0.02f)
         assertEquals(0.30f, pl2.a, 0.02f)
     }
+
+    @Test
+    fun negativeContrastIntensityEvaluatesToNegativeContrastFactor() {
+        val json = """
+            {
+              "settings": { "bpm": 120, "pitch": 100, "countdownTicks": 0 },
+              "angleData": [0, 0, 0],
+              "actions": [
+                {
+                  "floor": 1,
+                  "eventType": "SetFilter",
+                  "filter": "Contrast",
+                  "enabled": true,
+                  "intensity": -200,
+                  "duration": 0
+                }
+              ]
+            }
+        """.trimIndent()
+        val level = LevelParser.parse(json)
+        val chart = Chart(level)
+        val ft = FilterTimeline.build(level, chart)
+        val fg = ArrayList<FilterRenderSlot>()
+        ft.evaluateForeground(chart.tileStartTimes[1] + 0.05, fg)
+        val contrast = fg.single { it.name == "Contrast" }
+        assertEquals(-1.0f, contrast.fields["Contrast"]?.get(0) ?: 0f, 1e-4f)
+    }
 }
