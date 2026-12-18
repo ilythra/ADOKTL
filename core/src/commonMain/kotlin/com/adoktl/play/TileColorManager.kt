@@ -72,7 +72,8 @@ class TileColorManager(private val level: LevelData, private val chart: Chart) {
         val gap: Int,
         val config: Config,
         val duration: Double,
-        val ease: String
+        val ease: String,
+        val order: Int = 0
     )
 
     init {
@@ -123,27 +124,32 @@ class TileColorManager(private val level: LevelData, private val chart: Chart) {
     }
 
     private fun buildRecolorEvents() {
+        val pitch = max(0.1, settings.pitch / 100.0)
+        var order = 0
         for (action in level.actions) {
             if (action.eventType != "RecolorTrack" || !isEventActive(action.rawData)) continue
             val event = action.rawData
             val floor = action.floor.coerceIn(0, chart.count - 1)
-            val bpm = chart.tileBPM.getOrElse(floor) { 100.0 }
-            val ao = (event["angleOffset"] as? Number)?.toDouble() ?: 0.0
-            val time = chart.tileStartTimes.getOrElse(floor) { 0.0 } + (ao / 180.0) * (60.0 / bpm)
+            val bpm = chart.tileBPM.getOrElse(floor) { 100.0 }.takeIf { it.isFinite() && it > 0.0 } ?: 100.0
+            val secPerBeat = (60.0 / bpm) / pitch
+            val ao = (event["angleOffset"] as? Number)?.toDouble()?.takeIf { it.isFinite() } ?: 0.0
+            val baseTime = chart.tileStartTimes.getOrElse(floor) { 0.0 }.takeIf { it.isFinite() } ?: 0.0
+            val time = baseTime + (ao / 180.0) * secPerBeat
             val start = relativeTo(event["startTile"], floor)
             val end = relativeTo(event["endTile"], floor)
             val config = mergeConfig(event, floor, time)
-            val beats = (event["duration"] as? Number)?.toDouble() ?: 0.0
-            val duration = beats * 60.0 / bpm
+            val beats = (event["duration"] as? Number)?.toDouble()?.takeIf { it.isFinite() } ?: 0.0
+            val duration = max(0.0, beats * secPerBeat)
             recolorEvents.add(
                 RecolorEvent(
                     time, min(start, end), max(start, end),
                     (event["gapLength"] as? Number)?.toInt() ?: 0,
-                    config, duration, event["ease"] as? String ?: "Linear"
+                    config, duration, event["ease"] as? String ?: "Linear",
+                    order++
                 )
             )
         }
-        recolorEvents.sortBy { it.time }
+        recolorEvents.sortWith(compareBy<RecolorEvent>({ it.time }, { it.order }))
     }
 
     private fun configFrom(map: Map<String, Any?>, startFloor: Int, triggerTime: Double): Config {

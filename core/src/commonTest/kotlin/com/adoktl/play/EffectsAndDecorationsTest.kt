@@ -543,6 +543,42 @@ class EffectsAndDecorationsTest {
     }
 
     @Test
+    fun setFilterAdvancedSupportsTopLevelFieldsAndSkipsDecorationTargets() {
+        val json = """
+            {
+              "settings": { "bpm": 120, "countdownTicks": 0, "pitch": 100 },
+              "angleData": [0, 0, 0],
+              "actions": [
+                {
+                  "floor": 0,
+                  "eventType": "SetFilterAdvanced",
+                  "filter": "CameraFilterPack_Color_Contrast",
+                  "enabled": true,
+                  "targetType": "Camera",
+                  "plane": "Foreground",
+                  "filter_Contrast": 150
+                },
+                {
+                  "floor": 0,
+                  "eventType": "SetFilterAdvanced",
+                  "filter": "CameraFilterPack_Color_Invert",
+                  "enabled": true,
+                  "targetType": "Decoration",
+                  "plane": "Foreground"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val level = LevelParser.parse(json)
+        val player = LevelPlayer(level)
+        val snap = player.snapshot(0.0, viewportAspect = 16.0 / 9.0)
+        val contrast = snap.foregroundFilters.single { it.name == "CameraFilterPack_Color_Contrast" }
+        assertEquals(1.5f, contrast.fields["Contrast"]?.get(0) ?: -1f, 1e-4f)
+        assertTrue(snap.foregroundFilters.none { it.name == "CameraFilterPack_Color_Invert" })
+    }
+
+    @Test
     fun objectDecorationsKeepIndependentSetObjectTweensAndSyncFloorDepth() {
         val json = """
             {

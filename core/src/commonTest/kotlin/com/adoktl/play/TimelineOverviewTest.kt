@@ -187,6 +187,12 @@ class TimelineOverviewTest {
         // 1 base + 2 repetitions = 3 MoveCamera events on both engine and timeline overview
         assertEquals(3, camEngineTimes.size)
         assertEquals(3, camTimelineClips.size)
+        // At 120 BPM & pitch 200%, 1 beat = 0.25s -> +90deg = +0.125s, +2 beats = +0.5s, +4 beats = +1.0s past tileStartTimes[1].
+        val tFloor1 = player.chart.tileStartTimes[1]
+        val pitchedBeat = (60.0 / 120.0) / 2.0
+        assertEquals(tFloor1 + 0.5 * pitchedBeat, camTimelineClips[0].startTime, 1e-6)
+        assertEquals(tFloor1 + 2.5 * pitchedBeat, camTimelineClips[1].startTime, 1e-6)
+        assertEquals(tFloor1 + 4.5 * pitchedBeat, camTimelineClips[2].startTime, 1e-6)
         for (i in camEngineTimes.indices) {
             assertEquals(
                 camEngineTimes[i],
@@ -194,6 +200,40 @@ class TimelineOverviewTest {
                 1e-9,
                 "Timeline clip[$i] startTime must match CameraController trigger time exactly"
             )
+        }
+    }
+
+    @Test
+    fun timelineOverviewAndManagersSortOutOfOrderFloorsAndNegativeAngleOffsets() {
+        val json = """
+            {
+              "settings": {
+                "bpm": 120,
+                "rotation": 0,
+                "countdownTicks": 0,
+                "separateCountdownTime": false,
+                "pitch": 200
+              },
+              "angleData": [0, 0, 0, 0, 0],
+              "actions": [
+                { "floor": 3, "eventType": "MoveCamera", "duration": 0, "angleOffset": 0, "position": [3, 0] },
+                { "floor": 1, "eventType": "MoveCamera", "duration": 0, "angleOffset": 0, "position": [1, 0] },
+                { "floor": 4, "eventType": "MoveCamera", "duration": 0, "angleOffset": -720, "position": [0, 0] },
+                { "floor": 2, "eventType": "Flash", "duration": 1, "angleOffset": 0 },
+                { "floor": 2, "eventType": "Flash", "duration": 0, "angleOffset": -360 }
+              ]
+            }
+        """.trimIndent()
+
+        val level = LevelParser.parse(json)
+        val player = LevelPlayer(level)
+        val camTimes = player.timeline.cameraEvents.map { it.time }
+        for (i in 1 until camTimes.size) {
+            assertTrue(camTimes[i] >= camTimes[i - 1], "cameraEvents out of order: $camTimes")
+        }
+        val clipTimes = player.timelineOverview.clips.map { it.startTime }
+        for (i in 1 until clipTimes.size) {
+            assertTrue(clipTimes[i] >= clipTimes[i - 1], "overview clips out of order: $clipTimes")
         }
     }
 }

@@ -375,6 +375,25 @@ class FilterTimeline private constructor(
             else -> 0f
         }
 
+        private fun parseFilterPropertiesFromEvent(ev: Map<String, Any?>): Map<String, Any?> {
+            val out = LinkedHashMap<String, Any?>()
+            for ((k, v) in parseFilterProperties(ev["filterProperties"])) {
+                if (k.startsWith("filter_") && v != null) out[k] = v
+            }
+            // Older/flat ADOFAI charts place `filter_<name>` keys directly on the event object (SharpFAI CameraFilterEvent.cs).
+            for ((k, v) in ev) {
+                if (k.startsWith("filter_") && v != null && !out.containsKey(k)) {
+                    out[k] = v
+                }
+            }
+            return out
+        }
+
+        private fun isCameraTarget(ev: Map<String, Any?>): Boolean {
+            val target = (ev["targetType"] as? String)?.trim() ?: return true
+            return target.isEmpty() || target.equals("Camera", ignoreCase = true)
+        }
+
         private fun parseFilterProperties(raw: Any?): Map<String, Any?> {
             if (raw is Map<*, *>) {
                 @Suppress("UNCHECKED_CAST")
@@ -436,8 +455,8 @@ class FilterTimeline private constructor(
                 }
             }
 
-            val expanded = EventInstances.expand(level.actions, chart, pitch) {
-                it.eventType == "SetFilter" || it.eventType == "SetFilterAdvanced"
+            val expanded = EventInstances.expand(level.actions, chart, pitch) { a ->
+                a.eventType == "SetFilter" || (a.eventType == "SetFilterAdvanced" && isCameraTarget(a.rawData))
             }
 
             val advFieldMaps = LinkedHashMap<Pair<FilterPlane, String>, LinkedHashMap<String, Any?>>()
@@ -447,7 +466,7 @@ class FilterTimeline private constructor(
                 if (name.isBlank() || BLACKLIST.any { name.contains(it) }) continue
                 val key = planeOf(inst.event) to name
                 val mergedProps = advFieldMaps.getOrPut(key) { LinkedHashMap() }
-                val props = parseFilterProperties(inst.event["filterProperties"])
+                val props = parseFilterPropertiesFromEvent(inst.event)
                 for ((k, v) in props) {
                     if (k.startsWith("filter_") && v != null && !mergedProps.containsKey(k)) {
                         mergedProps[k] = v
@@ -599,7 +618,7 @@ class FilterTimeline private constructor(
                 }
                 used.clear()
             }
-            val props = parseFilterProperties(ev["filterProperties"])
+            val props = parseFilterPropertiesFromEvent(ev)
             val curBuf = FloatArray(4)
             for (i in slot.fieldNames.indices) {
                 val fn = slot.fieldNames[i]

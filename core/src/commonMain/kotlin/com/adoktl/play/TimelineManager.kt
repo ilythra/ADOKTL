@@ -30,7 +30,12 @@ data class TileAnimState(
     val opacity: Double
 )
 
-data class TriggerEvent(val time: Double, val event: Map<String, Any?>, val floor: Int = 0)
+data class TriggerEvent(
+    val time: Double,
+    val event: Map<String, Any?>,
+    val floor: Int = 0,
+    val order: Int = 0
+)
 
 private data class Keyframe(
     val time: Double,
@@ -44,7 +49,8 @@ private data class MoveTrackEntry(
     val time: Double,
     val duration: Double,
     val event: Map<String, Any?>,
-    val floor: Int
+    val floor: Int,
+    val order: Int = 0
 )
 
 private data class RepeatInfo(
@@ -96,17 +102,19 @@ class TimelineManager(
 
         val repeatTable = buildRepeatTable(actions)
         val entryBeat = if (repeatTable.isNotEmpty()) computeEntryBeats() else DoubleArray(0)
+        var actionSeq = 0
 
         for (action in actions) {
             val event = action.rawData
             if (!isEventActive(event)) continue
+            val seq = actionSeq++
             if (action.eventType == "RepeatEvents") {
                 if (action.floor in 0 until chart.count) {
-                    val bpm = chart.tileBPM.getOrElse(action.floor) { 100.0 }
-                    val secPerBeat = 60.0 / bpm
-                    val startTime = chart.tileStartTimes.getOrElse(action.floor) { 0.0 }
-                    val ao = (event["angleOffset"] as? Number)?.toDouble() ?: 0.0
-                    overviewEntries.add(TriggerEvent(startTime + (ao / 180.0) * secPerBeat, event, action.floor))
+                    val bpm = chart.tileBPM.getOrElse(action.floor) { 100.0 }.takeIf { it.isFinite() && it > 0.0 } ?: 100.0
+                    val secPerBeat = (60.0 / bpm) / pitch
+                    val startTime = chart.tileStartTimes.getOrElse(action.floor) { 0.0 }.takeIf { it.isFinite() } ?: 0.0
+                    val ao = (event["angleOffset"] as? Number)?.toDouble()?.takeIf { it.isFinite() } ?: 0.0
+                    overviewEntries.add(TriggerEvent(startTime + (ao / 180.0) * secPerBeat, event, action.floor, seq))
                 }
                 continue
             }
@@ -156,14 +164,17 @@ class TimelineManager(
                 )
             }
 
-            for ((ev, floor, angleOffset) in expanded) {
+            for ((repIdx, triple) in expanded.withIndex()) {
+                val (ev, floor, angleOffset) = triple
                 if (floor < 0 || floor >= chart.count) continue
-                val bpm = chart.tileBPM.getOrElse(floor) { 100.0 }
-                val secPerBeat = 60.0 / bpm
-                val startTime = chart.tileStartTimes.getOrElse(floor) { 0.0 }
-                val eventTime = startTime + (angleOffset / 180.0) * secPerBeat
+                val bpm = chart.tileBPM.getOrElse(floor) { 100.0 }.takeIf { it.isFinite() && it > 0.0 } ?: 100.0
+                val secPerBeat = (60.0 / bpm) / pitch
+                val startTime = chart.tileStartTimes.getOrElse(floor) { 0.0 }.takeIf { it.isFinite() } ?: 0.0
+                val cleanAo = if (angleOffset.isFinite()) angleOffset else 0.0
+                val eventTime = startTime + (cleanAo / 180.0) * secPerBeat
+                val instOrder = seq * 1024 + repIdx
 
-                overviewEntries.add(TriggerEvent(eventTime, ev, floor))
+                overviewEntries.add(TriggerEvent(eventTime, ev, floor, instOrder))
                 when (action.eventType) {
                     "MoveTrack" -> {
                         val startTile = parseTileReference(ev["startTile"], floor)
@@ -171,35 +182,37 @@ class TimelineManager(
                         val start = min(startTile, endTile)
                         val end = max(startTile, endTile)
                         val gap = (ev["gapLength"] as? Number)?.toInt() ?: 0
-                        val beats = (ev["duration"] as? Number)?.toDouble() ?: 1.0
-                        val duration = (beats * secPerBeat) / pitch
+                        val beats = (ev["duration"] as? Number)?.toDouble()?.takeIf { it.isFinite() } ?: 1.0
+                        val duration = beats * secPerBeat
                         var i = start
                         while (i <= end) {
                             if (i in 0 until chart.count) {
                                 perTileMoveTrack.getOrPut(i) { ArrayList() }.add(
-                                    MoveTrackEntry(eventTime, duration, ev, floor)
+                                    MoveTrackEntry(eventTime, duration, ev, floor, instOrder)
                                 )
                             }
                             i += 1 + gap
                         }
                     }
-                    "MoveCamera" -> cameraEntries.add(TriggerEvent(eventTime, ev, floor))
+                    "MoveCamera" -> cameraEntries.add(TriggerEvent(eventTime, ev, floor, instOrder))
                     "SetHitsound", "PlayHitsound" -> Unit
-                    else -> triggerEntries.add(TriggerEvent(eventTime, ev, floor))
+                    else -> triggerEntries.add(TriggerEvent(eventTime, ev, floor, instOrder))
                 }
             }
         }
 
-        triggerEntries.sortWith(compareBy<TriggerEvent>({ it.time }, { eventId(it.event) }))
-        cameraEntries.sortWith(compareBy<TriggerEvent>({ it.time }, { eventId(it.event) }))
-        overviewEntries.sortWith(compareBy<TriggerEvent>({ it.time }, { eventId(it.event) }))
+        val triggerCmp = compareBy<TriggerEvent>({ it.time }, { eventId(it.event) }, { it.floor }, { it.order })
+        triggerEntries.sortWith(triggerCmp)
+        cameraEntries.sortWith(triggerCmp)
+        overviewEntries.sortWith(triggerCmp)
         _triggerEvents.addAll(triggerEntries)
         _cameraEvents.addAll(cameraEntries)
         _overviewEvents.addAll(overviewEntries)
 
         // MoveTrack first, AnimateTrack second (AnimateTrack wins on conflicts).
+        val moveCmp = compareBy<MoveTrackEntry>({ it.time }, { eventId(it.event) }, { it.floor }, { it.order })
         for ((tile, events) in perTileMoveTrack) {
-            events.sortWith(compareBy<MoveTrackEntry>({ it.time }, { eventId(it.event) }))
+            events.sortWith(moveCmp)
             buildTileMoveTrack(tile, events)
         }
         buildAnimateTrackKeyframes()
@@ -234,7 +247,7 @@ class TimelineManager(
             val t0 = chart.tileStartTimes.getOrElse(j) { 0.0 }
             val t1 = chart.tileStartTimes.getOrElse(j + 1) { t0 }
             val bpm = chart.tileBPM.getOrElse(j) { 100.0 }
-            beats += ((t1 - t0) * bpm) / 60.0
+            beats += ((t1 - t0) * bpm * pitch) / 60.0
         }
         return eb
     }

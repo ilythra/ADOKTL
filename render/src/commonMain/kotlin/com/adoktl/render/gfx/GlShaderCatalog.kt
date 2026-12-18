@@ -628,7 +628,7 @@ object GlFilterShaders {
             fragColor = vec4(mix(c.rgb, 1.0 - c.rgb, k), c.a);
         """)
         "Contrast" -> frag(profile, """
-            float ct = clamp(uParam0.x, 0.0, 4.0);
+            float ct = clamp(uParam0.x, 0.0, 2.5);
             fragColor = vec4(clamp((c.rgb - 0.5) * ct + 0.5, 0.0, 1.0), c.a);
         """)
         "BrightContrastSat" -> frag(profile, """
@@ -650,23 +650,22 @@ object GlFilterShaders {
             fragColor = vec4(mix(c.rgb, clamp(p, 0.0, 1.0), clamp(uIntensity, 0.0, 1.0)), c.a);
         """)
         "Aberration" -> frag(profile, """
-            float off = clamp(uParam0.x, -0.08, 0.08);
+            float off = clamp(uParam0.x, -0.08, 0.08) * 0.18;
             float r = texture(uSourceTex, clamp(vUv + vec2(off, 0.0), 0.0, 1.0)).r;
             float g = c.g;
-            float b = texture(uSourceTex, clamp(vUv + vec2(0.0, off), 0.0, 1.0)).b;
+            float b = texture(uSourceTex, clamp(vUv - vec2(off * 0.5, off * 0.5), 0.0, 1.0)).b;
             fragColor = vec4(r, g, b, c.a);
         """)
         "Pixelate" -> frag(profile, """
             float px = max(0.0, uParam0.x);
-            if (px <= 0.0001) {
+            if (px <= 0.05) {
                 fragColor = c;
             } else {
                 vec2 res = max(vec2(1.0), uScreenResolution);
-                float baseGrid = clamp(512.0 / px, 2.0, max(res.x, res.y));
-                vec2 uv1 = floor(vUv * baseGrid) / baseGrid;
-                float gx = clamp(512.0 / max(0.001, uParam0.y), 2.0, res.x);
-                float gy = clamp(512.0 / max(0.001, uParam0.z), 2.0, res.y);
-                vec2 uv2 = (floor(uv1 * vec2(gx, gy)) + 0.5) / vec2(gx, gy);
+                float cellPx = clamp(px * max(1.0, res.y / 720.0) * max(1.0, uParam0.y), 1.0, 96.0);
+                float cellPy = clamp(px * max(1.0, res.y / 720.0) * max(1.0, uParam0.z), 1.0, 96.0);
+                vec2 grid = max(vec2(4.0), res / vec2(cellPx, cellPy));
+                vec2 uv2 = (floor(vUv * grid) + 0.5) / grid;
                 fragColor = vec4(texture(uSourceTex, clamp(uv2, 0.0, 1.0)).rgb, c.a);
             }
         """)
@@ -730,12 +729,12 @@ object GlFilterShaders {
         "VHS" -> frag(profile, """
             float track = clamp(uParam0.x, 0.0, 1.5);
             float band = smoothstep(0.0, 0.15, abs(sin(vUv.y * 5.0 - uTimeX * 1.8)));
-            float jitter = (hash12(vec2(floor(vUv.y * 180.0), floor(uTimeX * 30.0))) - 0.5) * track * 0.022 * (1.0 - band * 0.7);
+            float jitter = (hash12(vec2(floor(vUv.y * 180.0), floor(uTimeX * 30.0))) - 0.5) * track * 0.009 * (1.0 - band * 0.7);
             vec2 uv = clamp(vec2(vUv.x + jitter, vUv.y), 0.0, 1.0);
-            float r = texture(uSourceTex, clamp(uv + vec2(track * 0.006, 0.0), 0.0, 1.0)).r;
+            float r = texture(uSourceTex, clamp(uv + vec2(track * 0.0025, 0.0), 0.0, 1.0)).r;
             float g = texture(uSourceTex, uv).g;
-            float b = texture(uSourceTex, clamp(uv - vec2(track * 0.006, 0.0), 0.0, 1.0)).b;
-            float snow = (hash12(uv * 512.0 + uTimeX * 60.0) - 0.5) * 0.07 * track;
+            float b = texture(uSourceTex, clamp(uv - vec2(track * 0.0025, 0.0), 0.0, 1.0)).b;
+            float snow = (hash12(uv * 512.0 + uTimeX * 60.0) - 0.5) * 0.04 * track;
             fragColor = vec4(clamp(vec3(r, g, b) + snow, 0.0, 1.0), c.a);
         """)
         "Static" -> frag(profile, """
@@ -756,7 +755,7 @@ object GlFilterShaders {
             float hA = hash12(blkA);
             float hB = hash12(blkB);
             float hT = hash12(vec2(t * 2.0, t));
-            float offX = clamp(hT * (hA * hA * hA) * (hB * hB * hB) * p * 0.02, 0.0, 0.14);
+            float offX = clamp(hT * (hA * hA * hA) * (hB * hB * hB) * p * 0.008, 0.0, 0.045);
             fragColor = vec4(texture(uSourceTex, clamp(vec2(vUv.x + offX, vUv.y), 0.0, 1.0)).rgb, c.a);
         """)
         "Glitch" -> frag(profile, """
@@ -836,26 +835,26 @@ object GlFilterShaders {
             fragColor = vec4(clamp(sharp, lo, hi), c.a);
         """)
         "Fisheye" -> frag(profile, """
-            float d = clamp(uParam0.x, -2.0, 2.5) - 0.5;
+            float d = clamp(uParam0.x, -1.5, 2.0) - 0.5;
             vec2 p = vUv - 0.5;
             float r = length(p);
             vec2 uv = vUv;
             if (d > 0.0001 && r > 0.0001) {
-                float power = d * 4.442894;
+                float power = d * 1.85;
                 float bind = 0.5;
-                float denom = max(0.0001, tan(min(1.45, bind * power)));
-                uv = 0.5 + normalize(p) * tan(min(1.45, r * power)) * (bind / denom);
+                float denom = max(0.0001, tan(min(1.25, bind * power)));
+                uv = 0.5 + normalize(p) * tan(min(1.25, r * power)) * (bind / denom);
             } else if (d < -0.0001 && r > 0.0001) {
-                float power = -d * 4.442894;
-                float denom = max(0.0001, atan(0.5 * power * 10.0));
-                uv = 0.5 + normalize(p) * atan(r * power * 10.0) * (0.5 / denom);
+                float power = -d * 1.85;
+                float denom = max(0.0001, atan(0.5 * power * 5.0));
+                uv = 0.5 + normalize(p) * atan(r * power * 5.0) * (0.5 / denom);
             }
             fragColor = vec4(texture(uSourceTex, clamp(uv, 0.0, 1.0)).rgb, c.a);
         """)
         "Waves" -> frag(profile, """
             float waveInt = uParam0.x;
-            float off = sin((uTimeX * 0.1 + vUv.y) * (waveInt - 10.0)) * 0.005
-                      + sin((uTimeX * 0.07 + vUv.y) * waveInt) * 0.009;
+            float off = sin((uTimeX * 0.1 + vUv.y) * (waveInt - 10.0)) * 0.0018
+                      + sin((uTimeX * 0.07 + vUv.y) * waveInt) * 0.0032;
             fragColor = vec4(texture(uSourceTex, clamp(vec2(vUv.x + off, vUv.y), 0.0, 1.0)).rgb, c.a);
         """)
         "Rain" -> frag(profile, """
@@ -975,14 +974,14 @@ object GlFilterShaders {
         """)
         "WaterDrop" -> frag(profile, """
             float d = uParam0.x;
-            float scale = mix(1.0, 4.5, clamp((64.0 - d) / 56.0, 0.0, 1.0));
+            float scale = mix(0.0, 2.5, clamp((64.0 - d) / 56.0, 0.0, 1.0));
             vec2 p = vUv * vec2(14.0, 9.0);
             vec2 id = floor(p);
             vec2 gv = fract(p) - 0.5;
             float r = length(gv);
             float has = step(0.62, hash12(id));
             float lens = smoothstep(0.40, 0.0, r) * has;
-            vec2 uv = clamp(vUv - gv * lens * 0.011 * scale, 0.0, 1.0);
+            vec2 uv = clamp(vUv - gv * lens * 0.0035 * scale, 0.0, 1.0);
             fragColor = texture(uSourceTex, uv);
         """)
         "LightWater" -> frag(profile, """

@@ -114,13 +114,13 @@ class CameraController(
                 val ao = (event["angleOffset"] as? Number)?.toDouble() ?: 0.0
                 var offset = (ao / 180.0) * secPerBeat
                 if (ao == 0.0 && zeroOffset.size > 1) {
-                    val order = zeroOffset.indexOfFirst { (it["id"] as? Number)?.toDouble() == (event["id"] as? Number)?.toDouble() }
+                    val order = zeroOffset.indexOfFirst { it === event }
                     if (order >= 0) offset += order * 0.0001
                 }
                 entries.add(TimelineEntry(start + offset, event, floor))
             }
         }
-        entries.sortWith(compareBy<TimelineEntry>({ it.time }, { (it.event["id"] as? Number)?.toDouble() ?: Double.MAX_VALUE }))
+        entries.sortWith(compareBy<TimelineEntry>({ it.time }, { (it.event["id"] as? Number)?.toDouble() ?: Double.MAX_VALUE }, { it.floor }))
         timeline = entries
         lastTimelineIndex = -1
     }

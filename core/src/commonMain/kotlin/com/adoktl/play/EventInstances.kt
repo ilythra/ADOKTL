@@ -68,7 +68,7 @@ object EventInstances {
             for (tag in tags) sub[tag] = rule
         }
 
-        val entryBeats = if (repeatTable.isNotEmpty()) computeEntryBeats(chart) else DoubleArray(0)
+        val entryBeats = if (repeatTable.isNotEmpty()) computeEntryBeats(chart, pitch.coerceAtLeast(0.1)) else DoubleArray(0)
         val result = ArrayList<ExpandedEventInstance>()
         var order = 0
 
@@ -92,11 +92,11 @@ object EventInstances {
                 }
             }
 
-            val baseAo = (ev["angleOffset"] as? Number)?.toDouble() ?: 0.0
+            val baseAo = (ev["angleOffset"] as? Number)?.toDouble()?.takeIf { it.isFinite() } ?: 0.0
             if (rule == null) {
-                val bpm = chart.tileBPM.getOrElse(baseFloor) { 100.0 }
+                val bpm = chart.tileBPM.getOrElse(baseFloor) { 100.0 }.takeIf { it.isFinite() && it > 0.0 } ?: 100.0
                 val beat = (60.0 / bpm) / pitch.coerceAtLeast(0.1)
-                val t0 = chart.tileStartTimes.getOrElse(baseFloor) { 0.0 }
+                val t0 = chart.tileStartTimes.getOrElse(baseFloor) { 0.0 }.takeIf { it.isFinite() } ?: 0.0
                 result.add(
                     ExpandedEventInstance(
                         eventType = action.eventType,
@@ -134,10 +134,10 @@ object EventInstances {
                         extraAo = (ebTarget - ebBase) * 180.0
                     }
                 }
-                val ao = baseAo + extraAo
-                val bpm = chart.tileBPM.getOrElse(floor) { 100.0 }
+                val ao = if ((baseAo + extraAo).isFinite()) baseAo + extraAo else 0.0
+                val bpm = chart.tileBPM.getOrElse(floor) { 100.0 }.takeIf { it.isFinite() && it > 0.0 } ?: 100.0
                 val beat = (60.0 / bpm) / pitch.coerceAtLeast(0.1)
-                val t0 = chart.tileStartTimes.getOrElse(floor) { 0.0 }
+                val t0 = chart.tileStartTimes.getOrElse(floor) { 0.0 }.takeIf { it.isFinite() } ?: 0.0
                 result.add(
                     ExpandedEventInstance(
                         eventType = action.eventType,
@@ -155,7 +155,7 @@ object EventInstances {
         return result
     }
 
-    private fun computeEntryBeats(chart: Chart): DoubleArray {
+    private fun computeEntryBeats(chart: Chart, pitch: Double): DoubleArray {
         val n = chart.count
         val eb = DoubleArray(n)
         if (n <= 1) return eb
@@ -166,7 +166,7 @@ object EventInstances {
             val t0 = chart.tileStartTimes.getOrElse(j) { 0.0 }
             val t1 = chart.tileStartTimes.getOrElse(j + 1) { t0 }
             val bpm = chart.tileBPM.getOrElse(j) { 100.0 }
-            beats += ((t1 - t0) * bpm) / 60.0
+            beats += ((t1 - t0) * bpm * pitch) / 60.0
         }
         return eb
     }

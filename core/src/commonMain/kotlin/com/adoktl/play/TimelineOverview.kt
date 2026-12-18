@@ -109,9 +109,9 @@ class TimelineOverview(
                 val bpm = chart.tileBPM.getOrElse(floor) { level.settings.bpm }.coerceAtLeast(1e-3)
                 val secPerBeatUnpitched = 60.0 / bpm
                 val secPerBeatPitched = 60.0 / (bpm * pitch)
-                val startTime = entry.time
+                val startTime = if (entry.time.isFinite()) entry.time else 0.0
 
-                val duration = when (type) {
+                val rawDuration = when (type) {
                     "Hold" -> {
                         val t0 = chart.tileStartTimes.getOrElse(floor) { startTime }
                         val t1 = chart.tileStartTimes.getOrElse(floor + 1) { t0 }
@@ -126,6 +126,7 @@ class TimelineOverview(
                         max(0.0, beats * secPerBeatPitched)
                     }
                 }
+                val duration = if (rawDuration.isFinite()) max(0.0, rawDuration) else 0.0
 
                 val label = buildLabel(type, data, bpm)
                 val detail = buildDetail(floor, type, data, startTime, duration)
