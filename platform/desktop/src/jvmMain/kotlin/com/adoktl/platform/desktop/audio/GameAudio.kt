@@ -448,16 +448,17 @@ class GameAudio {
 
     /** Decode OGG/WAV to 44.1 kHz stereo 16-bit PCM, optionally pitch-shifted. */
     private fun decode(bytes: ByteArray, extension: String, speed: Double): ByteArray {
-        val decoded = when (extension) {
-            "ogg" -> decodeOgg(bytes)
-            else -> decodeWav(bytes)
+        if (extension == "ogg") {
+            return decodeOggToStereo44k(bytes, speed)
         }
+        PcmMixer.decodeWavPcmOrNull(bytes, speed)?.let { return it }
+        val decoded = decodeWav(bytes)
         return PcmMixer.toStereo44k(decoded.samples, decoded.channels, decoded.sampleRate, speed)
     }
 
     private data class Pcm(val samples: ShortArray, val channels: Int, val sampleRate: Int)
 
-    private fun decodeOgg(bytes: ByteArray): Pcm {
+    private fun decodeOggToStereo44k(bytes: ByteArray, speed: Double): ByteArray {
         val mem = MemoryUtil.memAlloc(bytes.size)
         try {
             mem.put(bytes).flip()
@@ -466,10 +467,19 @@ class GameAudio {
             val samples = STBVorbis.stb_vorbis_decode_memory(mem, channels, rate)
                 ?: throw IllegalStateException("stb_vorbis decode failed")
             try {
-                val frames = samples.remaining()
-                val arr = ShortArray(frames)
+                val ch = channels.get(0)
+                val sr = rate.get(0)
+                val sampleCount = samples.remaining()
+                // Fast zero-copy path: 44.1 kHz stereo at 1.0x speed copies native LE bytes directly.
+                if (ch == 2 && sr == PcmMixer.SAMPLE_RATE_INT && kotlin.math.abs(speed - 1.0) < 1e-6) {
+                    val byteLen = (sampleCount * 2) and 3.inv()
+                    val out = ByteArray(byteLen)
+                    MemoryUtil.memByteBuffer(MemoryUtil.memAddress(samples), byteLen).get(out)
+                    return out
+                }
+                val arr = ShortArray(sampleCount)
                 samples.get(arr)
-                return Pcm(arr, channels.get(0), rate.get(0))
+                return PcmMixer.toStereo44k(arr, ch, sr, speed)
             } finally {
                 MemoryUtil.memFree(samples)
             }

@@ -453,6 +453,69 @@ object DesktopAssets {
         return if (file.isFile) file else null
     }
 
+    private fun readHeaderDimensions(header: ByteArray, count: Int): Pair<Int, Int>? {
+        fun u8(i: Int): Int = header[i].toInt() and 0xFF
+        fun u16Le(i: Int): Int = u8(i) or (u8(i + 1) shl 8)
+        fun i32Be(i: Int): Int = (u8(i) shl 24) or (u8(i + 1) shl 16) or (u8(i + 2) shl 8) or u8(i + 3)
+        fun i32Le(i: Int): Int = u8(i) or (u8(i + 1) shl 8) or (u8(i + 2) shl 16) or (u8(i + 3) shl 24)
+        fun u24Le(i: Int): Int = u8(i) or (u8(i + 1) shl 8) or (u8(i + 2) shl 16)
+
+        // PNG signature + IHDR width/height (big-endian at offsets 16, 20)
+        if (count >= 24 && u8(0) == 0x89 && u8(1) == 0x50 && u8(2) == 0x4E && u8(3) == 0x47 &&
+            u8(4) == 0x0D && u8(5) == 0x0A && u8(6) == 0x1A && u8(7) == 0x0A
+        ) {
+            val w = i32Be(16)
+            val h = i32Be(20)
+            if (w > 0 && h > 0) return w to h
+        }
+        // GIF87a / GIF89a
+        if (count >= 10 && header[0] == 'G'.code.toByte() && header[1] == 'I'.code.toByte() &&
+            header[2] == 'F'.code.toByte() && header[3] == '8'.code.toByte() && header[5] == 'a'.code.toByte()
+        ) {
+            val w = u16Le(6)
+            val h = u16Le(8)
+            if (w > 0 && h > 0) return w to h
+        }
+        // BMP
+        if (count >= 26 && header[0] == 'B'.code.toByte() && header[1] == 'M'.code.toByte()) {
+            val w = i32Le(18)
+            val h = kotlin.math.abs(i32Le(22))
+            if (w > 0 && h > 0) return w to h
+        }
+        // WebP (RIFF....WEBP)
+        if (count >= 30 && header[0] == 'R'.code.toByte() && header[1] == 'I'.code.toByte() &&
+            header[2] == 'F'.code.toByte() && header[3] == 'F'.code.toByte() &&
+            header[8] == 'W'.code.toByte() && header[9] == 'E'.code.toByte() &&
+            header[10] == 'B'.code.toByte() && header[11] == 'P'.code.toByte()
+        ) {
+            val c0 = header[12].toInt().toChar()
+            val c1 = header[13].toInt().toChar()
+            val c2 = header[14].toInt().toChar()
+            val c3 = header[15].toInt().toChar()
+            if (c0 == 'V' && c1 == 'P' && c2 == '8') {
+                when (c3) {
+                    'X' -> {
+                        val w = u24Le(24) + 1
+                        val h = u24Le(27) + 1
+                        if (w > 0 && h > 0) return w to h
+                    }
+                    ' ' -> {
+                        val w = u16Le(26) and 0x3FFF
+                        val h = u16Le(28) and 0x3FFF
+                        if (w > 0 && h > 0) return w to h
+                    }
+                    'L' -> {
+                        val bits = i32Le(21)
+                        val w = (bits and 0x3FFF) + 1
+                        val h = ((bits ushr 14) and 0x3FFF) + 1
+                        if (w > 0 && h > 0) return w to h
+                    }
+                }
+            }
+        }
+        return null
+    }
+
     private fun probeImageDimensions(
         baseDir: File?,
         rawPath: String,
@@ -461,29 +524,43 @@ object DesktopAssets {
         val file = resolveAssetFile(baseDir, rawPath, dirCache) ?: return null
         val fileLen = file.length()
         if (fileLen <= 0L || fileLen > 256L * 1024L * 1024L) return null
-        val size = fileLen.toInt()
-        val nativeMem = MemoryUtil.memAlloc(size)
+
+        // 1. Ultra-fast 64-byte header read for PNG, GIF, BMP, and WebP.
+        val hdr = ByteArray(64)
+        val hdrRead = try {
+            java.io.FileInputStream(file).use { it.read(hdr) }
+        } catch (_: Exception) {
+            -1
+        }
+        if (hdrRead > 0) {
+            readHeaderDimensions(hdr, hdrRead)?.let { return it }
+        }
+
+        // 2. For JPEG or unknown containers, read at most 64 KB for header probe.
+        val capSize = min(fileLen, 65_536L).toInt()
+        val capMem = MemoryUtil.memAlloc(capSize)
         try {
             java.io.FileInputStream(file).channel.use { ch ->
-                while (nativeMem.hasRemaining()) {
-                    if (ch.read(nativeMem) < 0) break
+                while (capMem.hasRemaining()) {
+                    if (ch.read(capMem) < 0) break
                 }
             }
-            nativeMem.flip()
+            capMem.flip()
             MemoryStack.stackPush().use { stack ->
                 val x = stack.mallocInt(1)
                 val y = stack.mallocInt(1)
                 val comp = stack.mallocInt(1)
-                if (STBImage.stbi_info_from_memory(nativeMem, x, y, comp)) {
+                if (STBImage.stbi_info_from_memory(capMem, x, y, comp)) {
                     val w = x[0]
                     val h = y[0]
                     if (w > 0 && h > 0) return w to h
                 }
             }
         } finally {
-            MemoryUtil.memFree(nativeMem)
+            MemoryUtil.memFree(capMem)
         }
-        // Fallback header read via ImageIO without decoding pixel buffers
+
+        // 3. Fallback header read via ImageIO without decoding pixel buffers
         return try {
             ImageIO.createImageInputStream(file)?.use { stream ->
                 val readers = ImageIO.getImageReaders(stream)
