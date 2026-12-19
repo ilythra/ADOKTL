@@ -207,6 +207,13 @@ jobs:
       - name: Build macOS .dmg
         run: chmod +x gradlew && ./gradlew :platform:desktop:packageDmg --stacktrace
 
+      - name: Shrink .dmg payload
+        run: |
+          DMG="$(ls platform/desktop/build/compose/binaries/main/dmg/*.dmg | head -n 1)"
+          bash platform/desktop/shrink-macos-dmg.sh \
+            "platform/desktop/build/compose/binaries/main/app/ADOKTL.app" \
+            "$DMG"
+
       - name: Upload .dmg artifact
         uses: actions/upload-artifact@v4
         with:

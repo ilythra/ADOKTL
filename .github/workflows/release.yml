@@ -499,12 +499,9 @@ jobs:
           for VARIANT in base full; do
             rm -rf platform/desktop/build/compose/binaries/main-release
             ./gradlew :platform:desktop:packageReleaseDmg -Padoktl.version="${RAW_TAG}" -Padoktl.variant="${VARIANT}" --stacktrace
-            DMG_FILE="$(find platform/desktop/build/compose/binaries/main-release -type f -name '*.dmg' | head -n 1)"
-            if [ -z "$DMG_FILE" ]; then
-              echo "::error::macOS .dmg package not found for $VARIANT!"
-              exit 1
-            fi
-            cp "$DMG_FILE" "release-out/adoktl-macos-arm64-${VARIANT}.dmg"
+            bash platform/desktop/shrink-macos-dmg.sh \
+              "$PWD/platform/desktop/build/compose/binaries/main-release/app/ADOKTL.app" \
+              "$PWD/release-out/adoktl-macos-arm64-${VARIANT}.dmg"
           done
           ls -lh release-out/
 
