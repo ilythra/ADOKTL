@@ -17,7 +17,17 @@ import java.net.URL
 actual object ResourcePackManager {
 
     private const val BUNDLED_ARCHIVE_RESOURCE = "adoktl-resources.adoktl.xz"
+    private const val BUNDLED_INDEX_RESOURCE = "adoktl-resources.index"
+    private const val BUNDLED_MANIFEST_RESOURCE = "manifest.json"
     private val XZ_MAGIC = byteArrayOf(0xFD.toByte(), 0x37, 0x7A, 0x58, 0x5A, 0x00)
+
+    private val cachedClasspathIndex: List<String> by lazy {
+        val stream = ResourcePackManager::class.java.classLoader?.getResourceAsStream(BUNDLED_INDEX_RESOURCE)
+            ?: return@lazy emptyList()
+        stream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+            lines.map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        }
+    }
 
     private val lock = Any()
     private val _state = MutableStateFlow(ResourcePackState())
@@ -103,6 +113,10 @@ actual object ResourcePackManager {
         val bundledFile = File(bundledExtractedDir(), norm)
         if (bundledFile.isFile) return bundledFile.readBytes()
 
+        ResourcePackManager::class.java.classLoader?.getResourceAsStream(norm)?.use {
+            return it.readBytes()
+        }
+
         testAssetsDir()?.let { td ->
             val f = File(td, norm)
             if (f.isFile) return f.readBytes()
@@ -128,6 +142,11 @@ actual object ResourcePackManager {
 
         collect(externalExtractedDir())
         collect(bundledExtractedDir())
+        for (entry in cachedClasspathIndex) {
+            if (normPrefix.isEmpty() || entry == normPrefix || entry.startsWith("$normPrefix/")) {
+                results.add(entry)
+            }
+        }
         testAssetsDir()?.let { collect(it) }
         return results.toList().sorted()
     }
@@ -144,6 +163,9 @@ actual object ResourcePackManager {
         if (hasValidAssets(bundledDir)) {
             val f = File(bundledDir, "i18n/$normFolder/strings.xml")
             if (f.isFile) return XmlStringsParser.parse(f.readText(Charsets.UTF_8))
+        }
+        ResourcePackManager::class.java.classLoader?.getResourceAsStream("i18n/$normFolder/strings.xml")?.use {
+            return XmlStringsParser.parse(it.reader(Charsets.UTF_8).readText())
         }
         testAssetsDir()?.let { td ->
             val f = File(td, "i18n/$normFolder/strings.xml")
@@ -328,9 +350,17 @@ actual object ResourcePackManager {
             File(dir, "assets/planets/planet_red.png").isFile &&
             File(dir, "assets/planets/planet_blue.png").isFile
 
+    private fun hasClasspathUnpackedAssets(): Boolean {
+        val loader = ResourcePackManager::class.java.classLoader ?: return false
+        return loader.getResource("assets/planets/planet_red.png") != null &&
+            loader.getResource("assets/planets/planet_blue.png") != null
+    }
+
     private fun computeStateLocked(): ResourcePackState {
         val hasExternal = hasValidAssets(externalExtractedDir())
-        val hasBundled = hasValidAssets(bundledExtractedDir()) ||
+        val hasClasspathUnpacked = hasClasspathUnpackedAssets()
+        val hasBundled = hasClasspathUnpacked ||
+            hasValidAssets(bundledExtractedDir()) ||
             ResourcePackManager::class.java.classLoader.getResource(BUNDLED_ARCHIVE_RESOURCE) != null
         val hasTestDir = testAssetsDir()?.let { hasValidAssets(it) } == true
 
@@ -342,12 +372,15 @@ actual object ResourcePackManager {
         }
         val activeDir = when (source) {
             ResourceSource.EXTERNAL -> externalExtractedDir()
-            ResourceSource.BUNDLED -> bundledExtractedDir()
+            ResourceSource.BUNDLED -> bundledExtractedDir().takeIf { hasValidAssets(it) }
             ResourceSource.TEST_DIR -> testAssetsDir()
             ResourceSource.NONE -> null
         }
-        val ver = activeDir?.let { parseManifestVersion(File(it, "manifest.json")) } ?: ""
-        val count = activeDir?.walkTopDown()?.count { it.isFile && !it.name.startsWith(".") } ?: 0
+        val ver = activeDir?.let { parseManifestVersion(File(it, "manifest.json")) }
+            ?.takeIf { it.isNotBlank() }
+            ?: if (source == ResourceSource.BUNDLED && hasClasspathUnpacked) parseClasspathManifestVersion() else ""
+        val count = activeDir?.walkTopDown()?.count { it.isFile && !it.name.startsWith(".") }
+            ?: if (source == ResourceSource.BUNDLED && hasClasspathUnpacked) cachedClasspathIndex.size else 0
         val langs = discoverAvailableLanguagesLocked(source, activeDir)
         return ResourcePackState(
             source = source,
@@ -368,12 +401,33 @@ actual object ResourcePackManager {
             }
             ResourceSource.NONE -> null
         }
-        if (i18nDir == null || !i18nDir.isDirectory) return emptyList()
-        val tags = i18nDir.listFiles()
-            ?.filter { it.isDirectory && File(it, "strings.xml").isFile }
-            ?.mapNotNull { I18nLocaleFolders.folderToLanguageTag(it.name) }
-            ?: emptyList()
-        return I18nLocaleFolders.sortLanguageTags(tags)
+        if (i18nDir != null && i18nDir.isDirectory) {
+            val tags = i18nDir.listFiles()
+                ?.filter { it.isDirectory && File(it, "strings.xml").isFile }
+                ?.mapNotNull { I18nLocaleFolders.folderToLanguageTag(it.name) }
+                ?: emptyList()
+            return I18nLocaleFolders.sortLanguageTags(tags)
+        }
+        if (source == ResourceSource.BUNDLED && cachedClasspathIndex.isNotEmpty()) {
+            val tags = cachedClasspathIndex
+                .filter { it.startsWith("i18n/") && it.endsWith("/strings.xml") }
+                .mapNotNull { entry ->
+                    val folder = entry.removePrefix("i18n/").substringBefore('/')
+                    I18nLocaleFolders.folderToLanguageTag(folder)
+                }
+                .distinct()
+            return I18nLocaleFolders.sortLanguageTags(tags)
+        }
+        return emptyList()
+    }
+
+    private fun parseClasspathManifestVersion(): String {
+        val text = ResourcePackManager::class.java.classLoader
+            ?.getResourceAsStream(BUNDLED_MANIFEST_RESOURCE)
+            ?.use { it.reader(Charsets.UTF_8).readText() }
+            ?: return ""
+        val match = Regex(""""version"\s*:\s*"([^"]*)"""").find(text)
+        return match?.groupValues?.getOrNull(1) ?: ""
     }
 
     private fun parseManifestVersion(manifest: File): String {

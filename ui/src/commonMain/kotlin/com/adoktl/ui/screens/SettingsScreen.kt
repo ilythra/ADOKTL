@@ -9,6 +9,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -48,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,6 +74,7 @@ import com.adoktl.ui.platform.PlatformPermissions
 import com.adoktl.ui.theme.AdoktlColors
 import com.adoktl.ui.theme.AdoktlMotion
 import com.adoktl.ui.theme.ThemePreset
+import com.adoktl.ui.theme.rememberAppIconPainter
 import com.adoktl.ui.theme.supportsDynamicColor
 import com.adoktl.version.BuildVersion
 import com.adoktl.version.ReleaseChannel
@@ -855,15 +858,25 @@ fun SettingsScreen(
                                             ) { aboutEmblemStep++ }
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Default.MusicNote,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(48.dp)
-                                            )
+                                            val appIconPainter = rememberAppIconPainter()
+                                            if (appIconPainter != null) {
+                                                Image(
+                                                    painter = appIconPainter,
+                                                    contentDescription = strings.appName,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Default.MusicNote,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(48.dp)
+                                                )
+                                            }
                                         }
                                     }
                                     Text(
-                                        text = strings.appTitle,
+                                        text = strings.appName,
                                         style = MaterialTheme.typography.headlineMedium,
                                         fontWeight = FontWeight.Bold
                                     )

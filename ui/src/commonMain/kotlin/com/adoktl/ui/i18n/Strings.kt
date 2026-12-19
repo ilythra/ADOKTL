@@ -302,7 +302,7 @@ data class Strings(
 
             return Strings(
                 languageCode = languageCode,
-                appName = s("app_name", "Alone Dance of Kotlin"),
+                appName = s("app_name", "ADOKTL"),
                 appTitle = s("app_title", "Alone Dance of Kotlin"),
                 resourceMissingTitle = s("resource_missing_title", if (isZh) "需要资源文件" else "Resource Files Required"),
                 resourceMissingMessage = s("resource_missing_message", if (isZh) "ADOKTL 需要一些资源文件才能正常工作。" else "ADOKTL needs resource files to work properly."),

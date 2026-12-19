@@ -200,6 +200,19 @@ jobs:
           else:
               display_ver = raw_tag
 
+          ALLOWED_LANG_SPLITS = {"en", "zh", "zh_cn", "zh-cn", "zh_r_cn"}
+
+          def is_supported_config_split(split_id):
+              if not split_id.startswith("config."):
+                  return False
+              suffix = split_id.removeprefix("config.").lower()
+              # Always keep ABI splits and density splits; filter language splits to supported locales.
+              if suffix in {"arm64_v8a", "armeabi_v7a", "x86", "x86_64", "riscv64"}:
+                  return True
+              if suffix.endswith("dpi") or suffix == "tvdpi":
+                  return True
+              return suffix in ALLOWED_LANG_SPLITS or suffix.startswith("zh_")
+
           # Group all APKs by their real AndroidManifest.xml split attribute (None = base APK).
           # bundletool emits multiple targeting variants (*_2.apk, *_3.apk); keep only the lowest
           # variant rank (0, i.e. universal minSdk 26 compatible set) per split attribute.
@@ -210,6 +223,8 @@ jobs:
               print(f"[XAPK inspect] {os.path.relpath(p, work_dir)} -> split={split_id!r}")
               if split_id is None:
                   base_candidates.append(p)
+              elif split_id.startswith("config.") and not is_supported_config_split(split_id):
+                  continue
               elif split_id not in splits_by_id:
                   splits_by_id[split_id] = p
 
@@ -228,7 +243,8 @@ jobs:
               arc_name = f"{split_id}.apk"
               files_to_pack.append((src_path, arc_name))
               split_apks.append({"file": arc_name, "id": split_id})
-              split_configs.append(split_id)
+              if split_id.startswith("config."):
+                  split_configs.append(split_id)
 
           # Sanity-check every packed APK's AndroidManifest.xml to guarantee exactly 1 base & unique splits.
           packed_base_count = 0
@@ -244,10 +260,13 @@ jobs:
           if packed_base_count != 1:
               raise RuntimeError(f"Expected exactly 1 base APK in XAPK, found {packed_base_count}: {files_to_pack}")
 
+          icon_path = "assets/icon/adoktl_icon.png"
+          has_icon = os.path.isfile(icon_path)
+
           manifest = {
               "xapk_version": 2,
               "package_name": "com.adoktl.android",
-              "name": "Alone Dance of Kotlin",
+              "name": "ADOKTL",
               "version_code": str(ver_code),
               "version_name": display_ver,
               "min_sdk_version": "26",
@@ -256,9 +275,13 @@ jobs:
               "split_apks": split_apks,
               "total_size": sum(os.path.getsize(p) for p, _ in files_to_pack),
           }
+          if has_icon:
+              manifest["icon"] = "icon.png"
 
           with zipfile.ZipFile(out_xapk, "w", compression=zipfile.ZIP_STORED) as zf:
               zf.writestr("manifest.json", json.dumps(manifest, indent=2))
+              if has_icon:
+                  zf.write(icon_path, "icon.png")
               for src_path, arc_name in files_to_pack:
                   zf.write(src_path, arc_name)
           print(f"[XAPK built] {out_xapk}: {[a for _, a in files_to_pack]}")
@@ -554,10 +577,10 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: Alone Dance of Kotlin ${{ steps.meta.outputs.display_ver }}
+          name: ADOKTL ${{ steps.meta.outputs.display_ver }}
           tag_name: ${{ github.ref_name }}
           body: |
-            ## Alone Dance of Kotlin ${{ steps.meta.outputs.display_ver }}
+            ## ADOKTL ${{ steps.meta.outputs.display_ver }}
 
             ### Resource File (Required for `-base` builds, optional override for `-full`)
             - **Standalone Resource File**: `adoktl-resources-${{ steps.meta.outputs.raw_tag }}.adoktl.xz`

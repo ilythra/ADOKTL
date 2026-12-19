@@ -3,6 +3,7 @@ package com.adoktl.ui.theme
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -10,6 +11,9 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.Font
@@ -39,6 +43,18 @@ actual fun rememberPlatformFontFamily(): FontFamily {
                 Font(path = "fonts/suit_regular.ttf", assetManager = assets, weight = FontWeight.Normal)
             )
         }.getOrDefault(FontFamily.Default)
+    }
+}
+
+@Composable
+actual fun rememberAppIconPainter(): Painter? {
+    val assets = LocalContext.current.assets
+    return remember(assets) {
+        runCatching {
+            assets.open("icon/adoktl_icon.png").use { stream ->
+                BitmapFactory.decodeStream(stream)?.asImageBitmap()?.let { BitmapPainter(it) }
+            }
+        }.getOrNull()
     }
 }
 

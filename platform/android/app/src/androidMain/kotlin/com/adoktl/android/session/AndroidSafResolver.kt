@@ -1,5 +1,6 @@
 package com.adoktl.android.session
 
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -23,6 +24,7 @@ object AndroidSafResolver {
     private const val SAF_DOC_DELIM = "::doc::"
     private const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
     private const val DOWNLOADS_AUTHORITY = "com.android.providers.downloads.documents"
+    private const val MEDIA_DOCUMENTS_AUTHORITY = "com.android.providers.media.documents"
 
     private val AUDIO_EXTS = setOf("ogg", "wav", "mp3", "m4a", "flac")
     private val EXTERNAL_ASSET_HINT_REGEX = Regex(
@@ -114,6 +116,9 @@ object AndroidSafResolver {
                             @Suppress("DEPRECATION")
                             File(Environment.getExternalStorageDirectory(), rel)
                         }
+                        root.equals("home", ignoreCase = true) -> {
+                            File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), rel)
+                        }
                         else -> File("/storage/$root/$rel")
                     }
                     if (candidate.isFile && candidate.canRead()) return candidate
@@ -123,28 +128,137 @@ object AndroidSafResolver {
 
         if (uri.authority == DOWNLOADS_AUTHORITY) {
             val docId = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull()
-            if (docId != null && docId.startsWith("raw:", ignoreCase = true)) {
-                val candidate = File(docId.substring(4))
-                if (candidate.isFile && candidate.canRead()) return candidate
+            if (docId != null) {
+                if (docId.startsWith("raw:", ignoreCase = true)) {
+                    val candidate = File(docId.substring(4))
+                    if (candidate.isFile && candidate.canRead()) return candidate
+                }
+                val idPart = when {
+                    docId.startsWith("msf:", ignoreCase = true) || docId.startsWith("msd:", ignoreCase = true) ->
+                        docId.substring(4)
+                    else -> docId
+                }
+                idPart.toLongOrNull()?.let { numericId ->
+                    val lookupUris = buildList {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            add(MediaStore.Downloads.EXTERNAL_CONTENT_URI)
+                        }
+                        add(MediaStore.Files.getContentUri("external"))
+                    }
+                    for (baseUri in lookupUris) {
+                        queryMediaStoreFileById(context, baseUri, numericId)?.let { return it }
+                    }
+                    for (prefix in arrayOf(
+                        "content://downloads/public_downloads",
+                        "content://downloads/my_downloads"
+                    )) {
+                        val dlUri = ContentUris.withAppendedId(Uri.parse(prefix), numericId)
+                        queryContentFile(context, dlUri)?.let { return it }
+                    }
+                }
             }
         }
 
-        // Generic MediaStore / content provider _data column lookup
-        if (uri.scheme.equals("content", ignoreCase = true)) {
-            val dataPath = runCatching {
-                @Suppress("DEPRECATION")
-                val col = MediaStore.MediaColumns.DATA
-                context.contentResolver.query(uri, arrayOf(col), null, null, null)?.use { c ->
-                    val idx = c.getColumnIndex(col)
-                    if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
+        if (uri.authority == MEDIA_DOCUMENTS_AUTHORITY) {
+            val docId = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull()
+            if (docId != null) {
+                val colon = docId.indexOf(':')
+                if (colon > 0) {
+                    val type = docId.substring(0, colon)
+                    val numericId = docId.substring(colon + 1).toLongOrNull()
+                    if (numericId != null) {
+                        val contentUri = when (type.lowercase()) {
+                            "image" -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                            "video" -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                            "audio" -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                            "downloads" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                            } else {
+                                MediaStore.Files.getContentUri("external")
+                            }
+                            else -> MediaStore.Files.getContentUri("external")
+                        }
+                        queryMediaStoreFileById(context, contentUri, numericId)?.let { return it }
+                        if (contentUri != MediaStore.Files.getContentUri("external")) {
+                            queryMediaStoreFileById(context, MediaStore.Files.getContentUri("external"), numericId)?.let { return it }
+                        }
+                    }
                 }
-            }.getOrNull()
-            if (!dataPath.isNullOrBlank()) {
-                val candidate = File(dataPath)
-                if (candidate.isFile && candidate.canRead()) return candidate
             }
         }
+
+        // Generic MediaStore / content provider _data or RELATIVE_PATH + DISPLAY_NAME lookup
+        if (uri.scheme.equals("content", ignoreCase = true)) {
+            queryContentFile(context, uri)?.let { return it }
+            val allFiles = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Environment.isExternalStorageManager()
+            } else {
+                true
+            }
+            DebugLog.log(
+                "SAF resolveDirectFile returned null: uri=$uri authority=${uri.authority} " +
+                    "sdk=${Build.VERSION.SDK_INT} allFiles=$allFiles"
+            )
+        }
         return null
+    }
+
+    private fun queryMediaStoreFileById(context: Context, collectionUri: Uri, id: Long): File? {
+        return queryFileFromCursor(
+            context = context,
+            uri = collectionUri,
+            selection = "${MediaStore.MediaColumns._ID} = ?",
+            selectionArgs = arrayOf(id.toString())
+        )
+    }
+
+    private fun queryContentFile(context: Context, uri: Uri): File? {
+        return queryFileFromCursor(context, uri, null, null)
+    }
+
+    private fun queryFileFromCursor(
+        context: Context,
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<String>?
+    ): File? {
+        val projection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            @Suppress("DEPRECATION")
+            arrayOf(
+                MediaStore.MediaColumns.DATA,
+                MediaStore.MediaColumns.RELATIVE_PATH,
+                MediaStore.MediaColumns.DISPLAY_NAME
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            arrayOf(MediaStore.MediaColumns.DATA)
+        }
+        return runCatching {
+            context.contentResolver.query(uri, projection, selection, selectionArgs, null)?.use { c ->
+                if (!c.moveToFirst()) return@use null
+                @Suppress("DEPRECATION")
+                val dataIdx = c.getColumnIndex(MediaStore.MediaColumns.DATA)
+                if (dataIdx >= 0) {
+                    val dataPath = c.getString(dataIdx)
+                    if (!dataPath.isNullOrBlank()) {
+                        val candidate = File(dataPath)
+                        if (candidate.isFile && candidate.canRead()) return@use candidate
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val relIdx = c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                    val nameIdx = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                    val rel = if (relIdx >= 0) c.getString(relIdx) else null
+                    val name = if (nameIdx >= 0) c.getString(nameIdx) else null
+                    if (!rel.isNullOrBlank() && !name.isNullOrBlank()) {
+                        @Suppress("DEPRECATION")
+                        val candidate = File(File(Environment.getExternalStorageDirectory(), rel), name)
+                        if (candidate.isFile && candidate.canRead()) return@use candidate
+                    }
+                }
+                null
+            }
+        }.getOrNull()
     }
 
     /**

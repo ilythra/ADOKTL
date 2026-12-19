@@ -26,7 +26,7 @@ class AdoktlKeepAliveService : Service() {
             return START_NOT_STICKY
         }
 
-        val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "Alone Dance of Kotlin"
+        val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "ADOKTL"
         val text = intent?.getStringExtra(EXTRA_TEXT)?.takeIf { it.isNotBlank() } ?: "Running in background"
         val isPlayback = intent?.getBooleanExtra(EXTRA_PLAYBACK, false) ?: false
 
