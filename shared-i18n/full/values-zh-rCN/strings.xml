@@ -132,6 +132,7 @@
     <string name="renderer_backend">渲染后端</string>
     <string name="renderer_auto">自动</string>
     <string name="renderer_opengl">OpenGL</string>
+    <string name="renderer_directx">DirectX 11</string>
     <string name="render_pipeline">渲染管线</string>
     <string name="pipeline_sync">同步</string>
     <string name="pipeline_async">异步</string>

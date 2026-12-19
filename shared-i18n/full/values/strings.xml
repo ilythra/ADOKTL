@@ -132,6 +132,7 @@
     <string name="renderer_backend">Backend</string>
     <string name="renderer_auto">Auto</string>
     <string name="renderer_opengl">OpenGL</string>
+    <string name="renderer_directx">DirectX 11</string>
     <string name="render_pipeline">Pipeline</string>
     <string name="pipeline_sync">Sync</string>
     <string name="pipeline_async">Async</string>

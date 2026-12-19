@@ -22,3 +22,5 @@ expect fun rememberAppIconPainter(): Painter?
 expect fun SyncPlatformSystemBars(darkTheme: Boolean)
 
 expect fun supportsDynamicColor(): Boolean
+
+expect fun supportsDirectX(): Boolean

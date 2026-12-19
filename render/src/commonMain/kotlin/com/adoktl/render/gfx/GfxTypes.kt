@@ -1,7 +1,7 @@
 package com.adoktl.render.gfx
 
 /** Graphics backends that ADOKTL targets. */
-enum class GfxBackendType { OPENGL, OPENGLES, VULKAN, DIRECT3D12 }
+enum class GfxBackendType { OPENGL, OPENGLES, VULKAN, DIRECT3D11, DIRECT3D12 }
 
 enum class GfxBufferKind { VERTEX, INDEX, INSTANCE, UNIFORM }
 

@@ -244,7 +244,9 @@ fun main() = application {
                         baseDir = baseDir,
                         levelFilePath = filePath,
                         archiveEntry = archiveEntry
-                    )
+                    ).apply {
+                        appSettings = controls.appSettings
+                    }
                 }
                 LaunchedEffect(session) {
                     activeSession = session

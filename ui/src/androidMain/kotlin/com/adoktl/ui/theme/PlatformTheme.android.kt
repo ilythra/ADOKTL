@@ -80,6 +80,8 @@ actual fun SyncPlatformSystemBars(darkTheme: Boolean) {
 
 actual fun supportsDynamicColor(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
+actual fun supportsDirectX(): Boolean = false
+
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
