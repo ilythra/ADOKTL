@@ -1,6 +1,7 @@
 package com.adoktl.play
 
 import com.adoktl.level.LevelData
+import com.adoktl.util.runParallelWorkers
 import kotlin.math.PI
 import kotlin.math.max
 import kotlin.math.min
@@ -117,10 +118,19 @@ class LevelPlayer(val level: LevelData) {
 
     val chart = Chart(level)
     private val tileIcons = FloorIconResolver.resolve(level, chart)
-    val timeline: TimelineManager = TimelineManager(
-        level,
-        chart,
-        TileBases(
+    val timeline: TimelineManager
+    private val planets: PlanetMotion
+    private val camera: CameraController
+
+    val decorationTimeline: DecorationTimeline
+    val requiredImages: List<String>
+    val screenTimeline: ScreenTimeline
+    val filterTimeline: FilterTimeline
+    val requiredTexts: List<String> get() = decorationTimeline.texts
+    val colorManager: TileColorManager
+
+    init {
+        val bases = TileBases(
             count = chart.count,
             posX = chart.tileX,
             posY = chart.tileY,
@@ -129,26 +139,45 @@ class LevelPlayer(val level: LevelData) {
             scaleY = DoubleArray(chart.count) { chart.positionTrack.scale.getOrElse(it) { 1.0 } },
             opacity = DoubleArray(chart.count) { chart.positionTrack.opacity.getOrElse(it) { 1.0 } }
         )
-    )
-    private val planets = PlanetMotion(chart, timeline)
-    private val camera = CameraController(
-        level, chart.tileStartTimes, chart.tileBPM, chart.tileX, chart.tileY
-    )
-
-    val decorationTimeline: DecorationTimeline = DecorationTimeline.build(level, chart)
-    val requiredImages: List<String>
-    val screenTimeline: ScreenTimeline
-    val filterTimeline: FilterTimeline = FilterTimeline.build(level, chart)
-    val requiredTexts: List<String> get() = decorationTimeline.texts
-
-    init {
+        if (level.actions.size + level.decorations.size >= 1000) {
+            var tl: TimelineManager? = null
+            var cam: CameraController? = null
+            var dec: DecorationTimeline? = null
+            var flt: FilterTimeline? = null
+            var col: TileColorManager? = null
+            var err: Throwable? = null
+            runParallelWorkers(5) { idx ->
+                try {
+                    when (idx) {
+                        0 -> tl = TimelineManager(level, chart, bases)
+                        1 -> cam = CameraController(level, chart.tileStartTimes, chart.tileBPM, chart.tileX, chart.tileY)
+                        2 -> dec = DecorationTimeline.build(level, chart)
+                        3 -> flt = FilterTimeline.build(level, chart)
+                        4 -> col = TileColorManager(level, chart)
+                    }
+                } catch (t: Throwable) {
+                    err = t
+                }
+            }
+            err?.let { throw it }
+            timeline = tl!!
+            camera = cam!!
+            decorationTimeline = dec!!
+            filterTimeline = flt!!
+            colorManager = col!!
+        } else {
+            timeline = TimelineManager(level, chart, bases)
+            camera = CameraController(level, chart.tileStartTimes, chart.tileBPM, chart.tileX, chart.tileY)
+            decorationTimeline = DecorationTimeline.build(level, chart)
+            filterTimeline = FilterTimeline.build(level, chart)
+            colorManager = TileColorManager(level, chart)
+        }
+        planets = PlanetMotion(chart, timeline)
         val imgs = ArrayList<String>(decorationTimeline.images.size + 4)
         imgs.addAll(decorationTimeline.images)
         screenTimeline = ScreenTimeline.build(level, chart, imgs)
         requiredImages = imgs
     }
-
-    val colorManager = TileColorManager(level, chart)
     private val backgroundColor = ColorUtil.parse(level.settings.backgroundColor, 0xFF000000.toInt())
 
     private val hits = buildHits()

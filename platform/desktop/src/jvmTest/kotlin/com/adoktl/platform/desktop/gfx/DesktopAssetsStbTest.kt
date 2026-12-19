@@ -153,6 +153,11 @@ class DesktopAssetsStbTest {
             assertEquals(128, bmp.logicalWidth)
             assertEquals(64, bmp.logicalHeight)
             assertEquals(64 * 32 * 4, bmp.rgba.size)
+
+            val probe = DesktopAssets.probeLevelTextures(tempDir.absolutePath, listOf("bg.png"), emptyList())
+            assertEquals(1, probe.imageCount)
+            assertEquals(128, probe.maxWidth)
+            assertEquals(64, probe.maxHeight)
         } finally {
             tempDir.deleteRecursively()
         }

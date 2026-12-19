@@ -52,6 +52,39 @@ class PcmMixerTest {
     }
 
     @Test
+    fun stereo44kFastPathsPreserveExactSamples() {
+        // 16-bit stereo 44.1 kHz WAV fast path
+        val wav = ByteArray(52)
+        "RIFF".encodeToByteArray().copyInto(wav, 0)
+        writeLe32(wav, 4, 44)
+        "WAVE".encodeToByteArray().copyInto(wav, 8)
+        "fmt ".encodeToByteArray().copyInto(wav, 12)
+        writeLe32(wav, 16, 16)
+        writeLe16(wav, 20, 1)
+        writeLe16(wav, 22, 2) // Stereo
+        writeLe32(wav, 24, 44100)
+        writeLe32(wav, 28, 176400)
+        writeLe16(wav, 32, 4)
+        writeLe16(wav, 34, 16)
+        "data".encodeToByteArray().copyInto(wav, 36)
+        writeLe32(wav, 40, 8)
+        writeLe16(wav, 44, 1234); writeLe16(wav, 46, -5678)
+        writeLe16(wav, 48, 9012); writeLe16(wav, 50, -3456)
+
+        val wavPcm = PcmMixer.decodeWavPcmOrNull(wav, speed = 1.0)
+        assertNotNull(wavPcm)
+        assertEquals(8, wavPcm.size)
+        assertEquals(1234, PcmMixer.readShort(wavPcm, 0))
+        assertEquals(-5678, PcmMixer.readShort(wavPcm, 2))
+        assertEquals(9012, PcmMixer.readShort(wavPcm, 4))
+        assertEquals(-3456, PcmMixer.readShort(wavPcm, 6))
+
+        // toStereo44k fast path
+        val directPcm = PcmMixer.toStereo44k(shortArrayOf(1234, -5678, 9012, -3456), 2, 44100, 1.0)
+        assertEquals(wavPcm.toList(), directPcm.toList())
+    }
+
+    @Test
     fun multithreadedHitsoundSynthesisMixesAcrossBoundariesAndNormalizes() {
         val hitFrames = 200
         val hitPcm = ByteArray(hitFrames * 4)

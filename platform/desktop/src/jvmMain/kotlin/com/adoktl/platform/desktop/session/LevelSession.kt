@@ -13,6 +13,7 @@ import com.adoktl.platform.desktop.gfx.D3D11Canvas
 import com.adoktl.platform.desktop.gfx.D3D11Device
 import com.adoktl.platform.desktop.gfx.DesktopAssets
 import com.adoktl.platform.desktop.gfx.GlDevice
+import com.adoktl.platform.desktop.gfx.WinTimerPeriod
 import com.adoktl.render.gfx.GfxDevice
 import com.adoktl.render.gfx.SceneAssets
 import com.adoktl.render.scene.HudOverlayLine
@@ -29,8 +30,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.lwjgl.opengl.GL
 import org.lwjgl.opengl.GLCapabilities
+import org.lwjgl.opengl.WGLEXTSwapControl
 import org.lwjgl.opengl.awt.AWTGLCanvas
 import org.lwjgl.opengl.awt.GLData
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.LockSupport
 import java.awt.event.KeyAdapter
 import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
@@ -137,6 +141,7 @@ class LevelSession(
     @Volatile private var glCaps: GLCapabilities? = null
     @Volatile private var glContextInitialized = false
     @Volatile private var gpuResourcesDisposed = false
+    private var lastGlSwapInterval = -1
     private val texturePromptLock = Object()
     @Volatile private var texturePromptChoice: TexturePromptChoice? = null
 
@@ -198,7 +203,7 @@ class LevelSession(
                 profile = GLData.Profile.CORE
                 samples = 4
                 sampleBuffers = 1
-                swapInterval = 1
+                swapInterval = if (appSettings.targetFramerate == "auto") 1 else 0
                 depthSize = 24
                 stencilSize = 0
                 sRGB = false
@@ -324,6 +329,12 @@ class LevelSession(
     }
 
     private fun prepare() {
+        val loadStartNs = System.nanoTime()
+        var readMs = 0L
+        var parseMs = 0L
+        var playerMs = 0L
+        var probeMs = 0L
+        var mediaDecodeMs = 0L
         try {
             val sourceFile = levelFilePath?.takeIf { it.isNotBlank() }?.let { File(it) }
             val parsed: LevelData
@@ -337,6 +348,7 @@ class LevelSession(
                     stage = "Decompressing ilytx archive",
                     detail = "$sizeKb KB"
                 )
+                val tExtract = System.nanoTime()
                 val extracted = DesktopLevelArchive.extractIlytx(
                     file = sourceFile,
                     isCancelled = { disposed }
@@ -350,6 +362,7 @@ class LevelSession(
                         )
                     }
                 }
+                readMs = (System.nanoTime() - tExtract) / 1_000_000L
                 if (disposed) {
                     extracted.tempDir.deleteRecursively()
                     return
@@ -366,10 +379,12 @@ class LevelSession(
                     stage = "Building chart & timeline",
                     detail = "${parsed.angleData.size} tiles"
                 )
+                val tPlayer = System.nanoTime()
                 createdPlayer = LevelPlayer(parsed).apply {
                     showTrail = appSettings.showTrail
                     trailSampleMode = appSettings.trailSampleMode
                 }
+                playerMs = (System.nanoTime() - tPlayer) / 1_000_000L
             } else if (levelJson.isBlank() && sourceFile != null && DesktopLevelArchive.isZipFile(sourceFile)) {
                 val sizeKb = max(1L, sourceFile.length() / 1024L)
                 _loadState.value = LevelLoadState(
@@ -378,6 +393,7 @@ class LevelSession(
                     stage = "Extracting ZIP archive",
                     detail = "$sizeKb KB"
                 )
+                val tZip = System.nanoTime()
                 DesktopLevelArchive.openZipChart(sourceFile, archiveEntry).use { zipCtx ->
                     sessionTempDir = zipCtx.tempDir
                     resolvedBaseDir = zipCtx.tempDir.absolutePath
@@ -391,10 +407,12 @@ class LevelSession(
                         stage = "Building chart & timeline",
                         detail = "${parsed.angleData.size} tiles"
                     )
+                    val tPlayer = System.nanoTime()
                     createdPlayer = LevelPlayer(parsed).apply {
                         showTrail = appSettings.showTrail
                         trailSampleMode = appSettings.trailSampleMode
                     }
+                    playerMs = (System.nanoTime() - tPlayer) / 1_000_000L
                     if (disposed) return
 
                     val audioFile = DesktopLevelArchive.extractZipAudio(zipCtx, sourceFile)
@@ -422,6 +440,7 @@ class LevelSession(
                         }
                     }
                 }
+                readMs = (System.nanoTime() - tZip) / 1_000_000L - playerMs
             } else {
                 val rawJson = if (levelJson.isBlank() && sourceFile != null) {
                     val sizeKb = max(1L, sourceFile.length() / 1024L)
@@ -431,7 +450,9 @@ class LevelSession(
                         stage = "Reading level file",
                         detail = "$sizeKb KB"
                     )
+                    val tRead = System.nanoTime()
                     val text = sourceFile.readText()
+                    readMs = (System.nanoTime() - tRead) / 1_000_000L
                     if (disposed) return
                     _loadState.value = LevelLoadState(
                         visible = true,
@@ -443,7 +464,9 @@ class LevelSession(
                 } else {
                     levelJson
                 }
+                val tParse = System.nanoTime()
                 parsed = LevelParser.parse(rawJson)
+                parseMs = (System.nanoTime() - tParse) / 1_000_000L
                 if (disposed) return
                 level = parsed
 
@@ -453,10 +476,12 @@ class LevelSession(
                     stage = "Building chart & timeline",
                     detail = "${parsed.angleData.size} tiles"
                 )
+                val tPlayer = System.nanoTime()
                 createdPlayer = LevelPlayer(parsed).apply {
                     showTrail = appSettings.showTrail
                     trailSampleMode = appSettings.trailSampleMode
                 }
+                playerMs = (System.nanoTime() - tPlayer) / 1_000_000L
             }
             val overview = createdPlayer.timelineOverview
             if (disposed) return
@@ -473,77 +498,30 @@ class LevelSession(
             val imgCount = createdPlayer.requiredImages.size
             val txtCount = createdPlayer.requiredTexts.size
 
-            _loadState.value = LevelLoadState(
-                visible = true,
-                progress = 0.34f,
-                stage = "Synthesizing hitsounds",
-                detail = "0 / ${hitEvents.size} hits"
-            )
-
-            val parallelProbe = LevelLoadCoordinator.runParallelMediaAndProbe(
-                needProbe = imgCount > 0 || txtCount > 0,
-                musicLabel = musicFile?.name ?: "No audio",
-                isCancelled = { disposed },
-                loadMusic = {
-                    if (musicFile != null) {
-                        audio.loadMusic(musicFile.absolutePath, pitch, volume)
-                        if (!disposed) {
-                            waveformPeaks = audio.extractWaveformPeaks(640)
-                        }
-                    }
-                },
-                loadAndSynthesizeHitsounds = {
-                    audio.loadBundledHitsounds(neededHitTypes)
-                    if (disposed) return@runParallelMediaAndProbe
-                    audio.synthesizeHitsounds(
-                        hitEvents,
-                        createdPlayer.chart.totalDuration() + 2.0,
-                        isCancelled = { disposed }
-                    ) { done, total ->
-                        val frac = if (total > 0) done.toFloat() / total else 1f
-                        _loadState.value = LevelLoadState(
-                            visible = true,
-                            progress = (0.36f + frac * 0.42f).coerceIn(0.36f, 0.78f),
-                            stage = "Synthesizing hitsounds",
-                            detail = "$done / $total hits"
-                        )
-                    }
-                },
-                probeTextures = {
-                    DesktopAssets.probeLevelTextures(
-                        baseDir = resolvedBaseDir,
-                        imagePaths = createdPlayer.requiredImages,
-                        texts = createdPlayer.requiredTexts
-                    )
-                }
-            )
-            if (disposed) return
-
-            audioStartOffsetSeconds = musicStartDelay - hitTimeOrigin
-            audioDurationSeconds = audio.musicDurationSeconds()
-            hitTrackDurationSeconds = audio.hitTrackDurationSeconds()
-            audio.hitsoundEnabled = appSettings.hitsoundEnabled
-            audio.configureSync(musicStartDelay, hitTimeOrigin)
-
+            // Fast header-only probe (~5-15ms) runs first so compression decision is known before
+            // overlapping texture decoding concurrently with audio decode & hitsound synthesis.
+            var chosenMaxEdge = 0
+            var estimatedRawBytes = 0L
             if (imgCount > 0 || txtCount > 0) {
                 val totalRes = imgCount + txtCount
-                // Give early-mounted 1dp GL canvas a brief moment to report GL_MAX_TEXTURE_SIZE / free VRAM.
+                val tProbe = System.nanoTime()
+                val probe = DesktopAssets.probeLevelTextures(
+                    baseDir = resolvedBaseDir,
+                    imagePaths = createdPlayer.requiredImages,
+                    texts = createdPlayer.requiredTexts
+                )
+                probeMs = (System.nanoTime() - tProbe) / 1_000_000L
+                estimatedRawBytes = probe.totalRawBytes
                 var waitedMs = 0
                 while (!disposed && GlDevice.lastKnownGpuMemory == null && canvas != null && waitedMs < 180) {
                     Thread.sleep(15)
                     waitedMs += 15
                 }
                 val gpuSnap = GlDevice.lastKnownGpuMemory
-                val probe = parallelProbe ?: DesktopAssets.probeLevelTextures(
-                    baseDir = resolvedBaseDir,
-                    imagePaths = createdPlayer.requiredImages,
-                    texts = createdPlayer.requiredTexts
-                )
                 val budget = DesktopAssets.assessTextureMemory(
                     probe = probe,
                     gpuMem = gpuSnap
                 )
-                var chosenMaxEdge = 0
                 if (budget.needsCompressionPrompt) {
                     synchronized(texturePromptLock) {
                         texturePromptChoice = null
@@ -551,7 +529,7 @@ class LevelSession(
                     val toMb = { bytes: Long -> ((bytes + 512L * 1024L) / (1024L * 1024L)).toInt().coerceAtLeast(0) }
                     _loadState.value = LevelLoadState(
                         visible = true,
-                        progress = 0.77f,
+                        progress = 0.28f,
                         stage = "Waiting for texture compression choice",
                         detail = "$totalRes images",
                         texturePrompt = TextureCompressionPrompt(
@@ -584,30 +562,119 @@ class LevelSession(
                         chosenMaxEdge = budget.targetMaxEdge
                     }
                 }
+            }
 
-                _loadState.value = LevelLoadState(
-                    visible = true,
-                    progress = 0.78f,
-                    stage = "Loading textures",
-                    detail = "0 / $totalRes images"
-                )
-                decodedLevelAssets = DesktopAssets.decodeLevelAssets(
-                    baseDir = resolvedBaseDir,
-                    imagePaths = createdPlayer.requiredImages,
-                    texts = createdPlayer.requiredTexts,
-                    maxTextureEdge = chosenMaxEdge,
-                    estimatedRawBytes = probe.totalRawBytes,
-                    isCancelled = { disposed }
-                ) { done, total ->
-                    val frac = if (total > 0) done.toFloat() / total else 1f
-                    _loadState.value = LevelLoadState(
-                        visible = true,
-                        progress = (0.78f + frac * 0.14f).coerceIn(0.78f, 0.92f),
-                        stage = "Loading textures",
-                        detail = "$done / $total images"
-                    )
+            _loadState.value = LevelLoadState(
+                visible = true,
+                progress = 0.34f,
+                stage = "Loading audio & textures",
+                detail = musicFile?.name ?: "No audio"
+            )
+
+            val tMedia = System.nanoTime()
+            val musicDone = AtomicBoolean(musicFile == null)
+            val hitsDone = AtomicBoolean(false)
+            val texDone = AtomicBoolean(imgCount == 0 && txtCount == 0)
+            fun updateRemainingStage() {
+                if (disposed || !hitsDone.get()) return
+                when {
+                    !texDone.get() -> {
+                        _loadState.value = LevelLoadState(
+                            visible = true,
+                            progress = 0.86f,
+                            stage = "Loading textures",
+                            detail = "${imgCount + txtCount} images"
+                        )
+                    }
+                    !musicDone.get() -> {
+                        _loadState.value = LevelLoadState(
+                            visible = true,
+                            progress = 0.90f,
+                            stage = "Decoding audio",
+                            detail = musicFile?.name ?: ""
+                        )
+                    }
                 }
             }
+
+            LevelLoadCoordinator.runParallelMediaAndProbe(
+                needProbe = imgCount > 0 || txtCount > 0,
+                musicLabel = musicFile?.name ?: "No audio",
+                isCancelled = { disposed },
+                loadMusic = {
+                    try {
+                        if (musicFile != null) {
+                            audio.loadMusic(musicFile.absolutePath, pitch, volume)
+                            if (!disposed) {
+                                waveformPeaks = audio.extractWaveformPeaks(640)
+                            }
+                        }
+                    } finally {
+                        musicDone.set(true)
+                        updateRemainingStage()
+                    }
+                },
+                loadAndSynthesizeHitsounds = {
+                    audio.loadBundledHitsounds(neededHitTypes)
+                    if (disposed) return@runParallelMediaAndProbe
+                    audio.synthesizeHitsounds(
+                        hitEvents,
+                        createdPlayer.chart.totalDuration() + 2.0,
+                        isCancelled = { disposed }
+                    ) { done, total ->
+                        val frac = if (total > 0) done.toFloat() / total else 1f
+                        _loadState.value = LevelLoadState(
+                            visible = true,
+                            progress = (0.34f + frac * 0.44f).coerceIn(0.34f, 0.78f),
+                            stage = "Synthesizing hitsounds",
+                            detail = "$done / $total hits"
+                        )
+                    }
+                    hitsDone.set(true)
+                    updateRemainingStage()
+                },
+                probeTextures = {
+                    try {
+                        decodedLevelAssets = DesktopAssets.decodeLevelAssets(
+                            baseDir = resolvedBaseDir,
+                            imagePaths = createdPlayer.requiredImages,
+                            texts = createdPlayer.requiredTexts,
+                            maxTextureEdge = chosenMaxEdge,
+                            estimatedRawBytes = estimatedRawBytes,
+                            isCancelled = { disposed }
+                        ) { done, total ->
+                            if (hitsDone.get()) {
+                                val frac = if (total > 0) done.toFloat() / total else 1f
+                                _loadState.value = LevelLoadState(
+                                    visible = true,
+                                    progress = (0.78f + frac * 0.14f).coerceIn(0.78f, 0.92f),
+                                    stage = "Loading textures",
+                                    detail = "$done / $total images"
+                                )
+                            }
+                        }
+                    } finally {
+                        texDone.set(true)
+                        updateRemainingStage()
+                    }
+                    null
+                }
+            )
+            mediaDecodeMs = (System.nanoTime() - tMedia) / 1_000_000L
+            if (disposed) return
+
+            audioStartOffsetSeconds = musicStartDelay - hitTimeOrigin
+            audioDurationSeconds = audio.musicDurationSeconds()
+            hitTrackDurationSeconds = audio.hitTrackDurationSeconds()
+            audio.hitsoundEnabled = appSettings.hitsoundEnabled
+            audio.configureSync(musicStartDelay, hitTimeOrigin)
+
+            val totalMs = (System.nanoTime() - loadStartNs) / 1_000_000L
+            DebugLog.log(
+                "[LoadPerf] read=${readMs}ms parse=${parseMs}ms player=${playerMs}ms " +
+                    "probe=${probeMs}ms media+decode=${mediaDecodeMs}ms total=${totalMs}ms " +
+                    "(tiles=${parsed.angleData.size} actions=${parsed.actions.size} decos=${parsed.decorations.size} imgs=$imgCount)"
+            )
             if (disposed) return
 
             _loadState.value = LevelLoadState(
@@ -663,44 +730,70 @@ class LevelSession(
         }
     }
 
+    private data class FramePolicy(val vsync: Boolean, val targetFps: Long)
+
+    private fun resolveFramePolicy(): FramePolicy {
+        if (!firstFrameCompleted) return FramePolicy(vsync = false, targetFps = 0L)
+        return when (appSettings.targetFramerate.lowercase()) {
+            "auto" -> FramePolicy(vsync = true, targetFps = 0L)
+            "unlimited" -> FramePolicy(vsync = false, targetFps = 0L)
+            "30" -> FramePolicy(vsync = false, targetFps = 30L)
+            "60" -> FramePolicy(vsync = false, targetFps = 60L)
+            "120" -> FramePolicy(vsync = false, targetFps = 120L)
+            "144" -> FramePolicy(vsync = false, targetFps = 144L)
+            "165" -> FramePolicy(vsync = false, targetFps = 165L)
+            "240" -> FramePolicy(vsync = false, targetFps = 240L)
+            else -> FramePolicy(vsync = true, targetFps = 0L)
+        }
+    }
+
     private fun runLoop() {
-        while (running) {
-            val c = canvas ?: break
-            if (!viewportVisible || !c.isDisplayable || !c.isVisible) {
-                lastNanos = System.nanoTime()
-                Thread.sleep(16)
-                continue
-            }
-            val frameStart = System.nanoTime()
-            val targetFps = when (appSettings.targetFramerate) {
-                "30" -> 30L
-                "60" -> 60L
-                "120" -> 120L
-                "144" -> 144L
-                "165" -> 165L
-                "240" -> 240L
-                else -> 0L
-            }
-            (device as? D3D11Device)?.syncInterval = if (targetFps > 0L) 0 else 1
-            try {
-                when (c) {
-                    is D3D11Canvas -> c.renderFrame()
-                    is GameCanvas -> c.render()
+        WinTimerPeriod.acquire()
+        var nextFrameDeadlineNs = 0L
+        try {
+            while (running) {
+                val c = canvas ?: break
+                if (!viewportVisible || !c.isDisplayable || !c.isVisible) {
+                    lastNanos = System.nanoTime()
+                    nextFrameDeadlineNs = 0L
+                    Thread.sleep(16)
+                    continue
                 }
-            } catch (e: Throwable) {
-                DebugLog.log("Render error: ${e.message}")
-                e.printStackTrace()
-                break
+                val frameStart = System.nanoTime()
+                val policy = resolveFramePolicy()
+                (device as? D3D11Device)?.syncInterval = if (policy.vsync) 1 else 0
+                try {
+                    when (c) {
+                        is D3D11Canvas -> c.renderFrame()
+                        is GameCanvas -> c.render()
+                    }
+                } catch (e: Throwable) {
+                    DebugLog.log("Render error: ${e.message}")
+                    e.printStackTrace()
+                    break
+                }
+                if (firstFrameCompleted && policy.targetFps > 0L) {
+                    val frameIntervalNs = 1_000_000_000L / policy.targetFps
+                    nextFrameDeadlineNs = if (nextFrameDeadlineNs == 0L) {
+                        frameStart + frameIntervalNs
+                    } else {
+                        maxOf(nextFrameDeadlineNs + frameIntervalNs, frameStart)
+                    }
+                    while (running) {
+                        val rem = nextFrameDeadlineNs - System.nanoTime()
+                        if (rem <= 0L) break
+                        if (rem > 2_000_000L) {
+                            LockSupport.parkNanos(rem - 1_500_000L)
+                        } else {
+                            Thread.onSpinWait()
+                        }
+                    }
+                } else {
+                    nextFrameDeadlineNs = 0L
+                }
             }
-            if (targetFps > 0L && firstFrameCompleted) {
-                val targetNs = 1_000_000_000L / targetFps
-                val spent = System.nanoTime() - frameStart
-                val sleepMs = (targetNs - spent) / 1_000_000L
-                if (sleepMs > 0) Thread.sleep(sleepMs)
-            } else if (firstFrameCompleted) {
-                val spent = System.nanoTime() - frameStart
-                if (spent < 1_000_000L) Thread.sleep(1)
-            }
+        } finally {
+            WinTimerPeriod.release()
         }
         val dc = d3dCanvas
         if (disposed && dc != null && !gpuResourcesDisposed) {
@@ -779,6 +872,16 @@ class LevelSession(
             val r = renderer
             val d = device
             if (r == null || d == null) return
+            val desiredInterval = if (resolveFramePolicy().vsync) 1 else 0
+            if (desiredInterval != lastGlSwapInterval) {
+                runCatching {
+                    val wglCaps = GL.getCapabilitiesWGL()
+                    if (wglCaps.WGL_EXT_swap_control) {
+                        WGLEXTSwapControl.wglSwapIntervalEXT(desiredInterval)
+                    }
+                }
+                lastGlSwapInterval = desiredInterval
+            }
             if (frameCounter < 3) {
                 println("[ADOKTL] paintGL ${framebufferWidth}x${framebufferHeight} frame=$frameCounter")
                 frameCounter++
@@ -814,7 +917,7 @@ class LevelSession(
                     baseAssets ?: renderer.assets,
                     decoded
                 ).also { gpuUploadSession = it }
-                val merged = upload.uploadStep(d, maxNanos = 40_000_000L)
+                val merged = upload.uploadStep(d, maxNanos = 120_000_000L)
                 val frac = if (upload.total > 0) upload.uploaded.toFloat() / upload.total else 1f
                 _loadState.value = LevelLoadState(
                     visible = true,

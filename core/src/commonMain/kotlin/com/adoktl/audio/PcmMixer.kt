@@ -329,6 +329,21 @@ object PcmMixer {
         val safeChannels = max(1, channels)
         val frames = samples.size / safeChannels
         if (frames <= 0 || sampleRate <= 0) return ByteArray(0)
+        // Fast path: already 44.1 kHz stereo at 1.0x speed — pack directly with no resampling allocation.
+        if (safeChannels == 2 && sampleRate == SAMPLE_RATE_INT && abs(speed - 1.0) < 1e-6) {
+            val count = frames * 2
+            val bytes = ByteArray(count * 2)
+            var i = 0
+            var b = 0
+            while (i < count) {
+                val s = samples[i].toInt()
+                bytes[b] = (s and 0xFF).toByte()
+                bytes[b + 1] = ((s shr 8) and 0xFF).toByte()
+                i++
+                b += 2
+            }
+            return bytes
+        }
         val outFrames = max(1, (frames / speed * SAMPLE_RATE_HZ / sampleRate).toInt())
         val out = ShortArray(outFrames * 2)
         val step = speed * sampleRate / SAMPLE_RATE_HZ
@@ -405,6 +420,13 @@ object PcmMixer {
 
         val bytesPerSample = bitsPerSample / 8
         if (bytesPerSample <= 0) return null
+        // Fast path: already 16-bit signed LE stereo 44.1 kHz at 1.0x speed — single memcpy!
+        if (audioFormat == 1 && bitsPerSample == 16 && channels == 2 &&
+            sampleRate == SAMPLE_RATE_INT && abs(speed - 1.0) < 1e-6
+        ) {
+            val aligned = dataSize and 3.inv()
+            return if (aligned > 0) bytes.copyOfRange(dataOffset, dataOffset + aligned) else ByteArray(0)
+        }
         val sampleCount = dataSize / bytesPerSample
         val shorts = ShortArray(sampleCount)
         when {
