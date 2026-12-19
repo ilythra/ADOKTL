@@ -32,11 +32,16 @@ import org.lwjgl.opengl.awt.AWTGLCanvas
 import org.lwjgl.opengl.awt.GLData
 import java.awt.BorderLayout
 import java.awt.Color
+import java.awt.Frame
 import java.awt.GraphicsEnvironment
 import java.awt.Insets
 import java.awt.Rectangle
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.swing.JFrame
 import javax.swing.JPanel
+import javax.swing.SwingUtilities
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -159,6 +164,78 @@ class BorderlessFullscreenTest {
                     controller.dispose()
                     exitApplication()
                 }
+            }
+        }
+    }
+
+    @Test
+    fun unmaximizeAfterMaximizedBorderlessFullscreenRestoresOriginalSize() {
+        val isWindows = System.getProperty("os.name")?.contains("Windows", ignoreCase = true) == true
+        if (!isWindows || GraphicsEnvironment.isHeadless()) return
+
+        val frame = JFrame("ADOKTL-Fullscreen-Restore-Test")
+        frame.contentPane.layout = BorderLayout()
+        frame.contentPane.add(JPanel().apply { background = Color.BLACK }, BorderLayout.CENTER)
+        val controller = BorderlessFullscreenController {}
+        try {
+            val initialW = 640
+            val initialH = 480
+            var beforeBounds = Rectangle()
+            var monRect = Rectangle()
+            SwingUtilities.invokeAndWait {
+                frame.setBounds(120, 100, initialW, initialH)
+                frame.isVisible = true
+                beforeBounds = frame.bounds
+                val hwnd = controller.resolveHwndForTest(frame)
+                monRect = controller.readMonitorRectForTest(hwnd)!!
+            }
+            Thread.sleep(150)
+
+            SwingUtilities.invokeAndWait {
+                frame.extendedState = Frame.MAXIMIZED_BOTH
+            }
+            Thread.sleep(250)
+
+            val entered = CountDownLatch(1)
+            SwingUtilities.invokeAndWait {
+                controller.enter(frame, envTopmost = false) {
+                    entered.countDown()
+                }
+            }
+            assertTrue(entered.await(2, TimeUnit.SECONDS), "Expected fullscreen enter to complete")
+            Thread.sleep(250)
+
+            val exited = CountDownLatch(1)
+            SwingUtilities.invokeAndWait {
+                controller.exit(frame, envTopmost = false) {
+                    exited.countDown()
+                }
+            }
+            assertTrue(exited.await(2, TimeUnit.SECONDS), "Expected fullscreen exit to complete")
+            Thread.sleep(200)
+
+            var restoredBounds = Rectangle()
+            SwingUtilities.invokeAndWait {
+                frame.extendedState = Frame.NORMAL
+            }
+            Thread.sleep(250)
+            SwingUtilities.invokeAndWait {
+                restoredBounds = frame.bounds
+            }
+
+            assertTrue(
+                restoredBounds.width < monRect.width - 50 && restoredBounds.height < monRect.height - 50,
+                "Expected unmaximized window ($restoredBounds) to be smaller than monitor ($monRect)"
+            )
+            assertTrue(
+                abs(restoredBounds.width - beforeBounds.width) <= 24 &&
+                    abs(restoredBounds.height - beforeBounds.height) <= 24,
+                "Expected restored bounds $restoredBounds to match initial bounds $beforeBounds"
+            )
+        } finally {
+            SwingUtilities.invokeAndWait {
+                controller.dispose()
+                frame.dispose()
             }
         }
     }
