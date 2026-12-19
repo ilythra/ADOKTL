@@ -111,7 +111,7 @@ fun main() = application {
             fullscreenController.dispose()
             exitApplication()
         },
-        title = "Alone Dance of Kotlin",
+        title = "ADOKTL",
         icon = windowIcon,
         state = windowState,
         alwaysOnTop = envTopmost,

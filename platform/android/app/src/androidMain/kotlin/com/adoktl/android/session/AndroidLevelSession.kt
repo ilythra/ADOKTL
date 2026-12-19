@@ -480,24 +480,54 @@ class AndroidLevelSession(
                 detail = "0 / ${hitEvents.size} hits"
             )
 
+            val musicDone = java.util.concurrent.atomic.AtomicBoolean(false)
+            val hitsDone = java.util.concurrent.atomic.AtomicBoolean(false)
+            val probeDone = java.util.concurrent.atomic.AtomicBoolean(imgCount == 0 && txtCount == 0)
+            fun updatePostHitsoundProgress() {
+                if (disposed || !hitsDone.get()) return
+                when {
+                    !musicDone.get() -> {
+                        _loadState.value = LevelLoadState(
+                            visible = true,
+                            progress = 0.78f,
+                            stage = "Decoding audio",
+                            detail = musicLabel
+                        )
+                    }
+                    !probeDone.get() -> {
+                        _loadState.value = LevelLoadState(
+                            visible = true,
+                            progress = 0.78f,
+                            stage = "Reading texture metadata",
+                            detail = "$imgCount images"
+                        )
+                    }
+                }
+            }
+
             val parallelProbe = LevelLoadCoordinator.runParallelMediaAndProbe(
                 needProbe = imgCount > 0 || txtCount > 0,
                 musicLabel = musicLabel,
                 isCancelled = { disposed },
                 loadMusic = {
-                    if (safMusicUri != null) {
-                        audio.loadMusicFromUri(
-                            context = appContext,
-                            uri = safMusicUri,
-                            displayName = safMusicName ?: "audio",
-                            pitchPercent = pitch,
-                            volumePercent = volume
-                        )
-                    } else if (musicFile != null) {
-                        audio.loadMusic(musicFile.absolutePath, pitch, volume)
-                    }
-                    if (!disposed) {
-                        waveformPeaks = audio.extractWaveformPeaks(640)
+                    try {
+                        if (safMusicUri != null) {
+                            audio.loadMusicFromUri(
+                                context = appContext,
+                                uri = safMusicUri,
+                                displayName = safMusicName ?: "audio",
+                                pitchPercent = pitch,
+                                volumePercent = volume
+                            )
+                        } else if (musicFile != null) {
+                            audio.loadMusic(musicFile.absolutePath, pitch, volume)
+                        }
+                        if (!disposed) {
+                            waveformPeaks = audio.extractWaveformPeaks(640)
+                        }
+                    } finally {
+                        musicDone.set(true)
+                        updatePostHitsoundProgress()
                     }
                 },
                 loadAndSynthesizeHitsounds = {
@@ -516,15 +546,22 @@ class AndroidLevelSession(
                             detail = "$done / $total hits"
                         )
                     }
+                    hitsDone.set(true)
+                    updatePostHitsoundProgress()
                 },
                 probeTextures = {
-                    AndroidAssets.probeLevelTextures(
-                        baseDir = resolvedBaseDir,
-                        imagePaths = createdPlayer.requiredImages,
-                        texts = createdPlayer.requiredTexts,
-                        context = appContext,
-                        safImageUris = resolvedSafImageUris
-                    )
+                    try {
+                        AndroidAssets.probeLevelTextures(
+                            baseDir = resolvedBaseDir,
+                            imagePaths = createdPlayer.requiredImages,
+                            texts = createdPlayer.requiredTexts,
+                            context = appContext,
+                            safImageUris = resolvedSafImageUris
+                        )
+                    } finally {
+                        probeDone.set(true)
+                        updatePostHitsoundProgress()
+                    }
                 }
             )
             if (disposed) return

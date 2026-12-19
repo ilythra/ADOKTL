@@ -349,8 +349,24 @@ actual object ResourcePackManager {
             ResourceSource.BUNDLED -> bundledExtractedDir()
             else -> null
         }
-        val ver = activeDir?.let { parseManifestVersion(File(it, "manifest.json")) } ?: ""
-        val count = activeDir?.walkTopDown()?.count { it.isFile && !it.name.startsWith(".") } ?: 0
+        val ver = activeDir?.let { parseManifestVersion(File(it, "manifest.json")) }
+            ?.takeIf { it.isNotBlank() }
+            ?: if (source == ResourceSource.BUNDLED) {
+                runCatching {
+                    ctx.assets.open("manifest.json").use { it.reader(Charsets.UTF_8).readText() }
+                }.getOrNull()?.let { text ->
+                    Regex(""""version"\s*:\s*"([^"]*)"""").find(text)?.groupValues?.getOrNull(1)
+                } ?: ""
+            } else ""
+        val count = activeDir?.walkTopDown()?.count { it.isFile && !it.name.startsWith(".") }
+            ?.takeIf { it > 0 }
+            ?: if (source == ResourceSource.BUNDLED) {
+                runCatching {
+                    ctx.assets.open("adoktl-resources.index").bufferedReader(Charsets.UTF_8).useLines { lines ->
+                        lines.count { it.isNotBlank() }
+                    }
+                }.getOrDefault(0)
+            } else 0
         val langs = discoverAvailableLanguagesLocked(ctx, source, activeDir)
         return ResourcePackState(
             source = source,

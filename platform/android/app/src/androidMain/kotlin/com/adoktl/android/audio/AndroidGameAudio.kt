@@ -459,8 +459,21 @@ class AndroidGameAudio {
         } else {
             AudioFormat.ENCODING_PCM_16BIT
         }
-        val pcmOut = ByteArrayOutputStream(256 * 1024)
-        var scratch = ByteArray(16 * 1024)
+        val estDurationUs = if (audioFmt.containsKey(MediaFormat.KEY_DURATION)) {
+            audioFmt.getLong(MediaFormat.KEY_DURATION)
+        } else {
+            0L
+        }
+        val bytesPerSample = if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2
+        val estimatedBytes = if (estDurationUs > 0L && sampleRate > 0 && channels > 0) {
+            val secs = estDurationUs / 1_000_000.0
+            val est = (secs * sampleRate * channels * bytesPerSample).toLong()
+            est.coerceIn(256L * 1024L, 64L * 1024L * 1024L).toInt()
+        } else {
+            256 * 1024
+        }
+        val pcmOut = ByteArrayOutputStream(estimatedBytes)
+        var scratch = ByteArray(32 * 1024)
 
         val codec = MediaCodec.createDecoderByType(mime)
         try {
@@ -471,8 +484,9 @@ class AndroidGameAudio {
             var inputDone = false
             var outputDone = false
             while (!outputDone) {
+                var madeProgress = false
                 if (!inputDone) {
-                    val inIdx = codec.dequeueInputBuffer(10_000)
+                    val inIdx = codec.dequeueInputBuffer(0)
                     if (inIdx >= 0) {
                         val inBuf = codec.getInputBuffer(inIdx)!!
                         val sampleSize = extractor.readSampleData(inBuf, 0)
@@ -483,10 +497,11 @@ class AndroidGameAudio {
                             codec.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
                             extractor.advance()
                         }
+                        madeProgress = true
                     }
                 }
 
-                val outIdx = codec.dequeueOutputBuffer(info, 10_000)
+                val outIdx = codec.dequeueOutputBuffer(info, if (madeProgress) 0L else 2_000L)
                 when {
                     outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val outFmt = codec.outputFormat

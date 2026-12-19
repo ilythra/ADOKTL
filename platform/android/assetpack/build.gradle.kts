@@ -2,11 +2,23 @@ plugins {
     id("com.android.asset-pack")
 }
 
-val syncAssetPack by tasks.registering(Sync::class) {
-    val packTask = project(":core").tasks.named("buildResourcePack")
-    dependsOn(packTask)
-    from(packTask.map { it.outputs.files.singleFile })
-    into(project.file("src/main/assets"))
+val rawVersionInput = (project.findProperty("adoktl.version") as String?)
+    ?: System.getenv("ADOKTL_VERSION_TAG")
+    ?: rootProject.version.toString()
+val parsedVersion = AdoktlPackaging.parseVersion(rawVersionInput, "full")
+
+val syncAssetPack by tasks.registering {
+    val assetsDir = rootProject.file("shared-assets")
+    val fullI18nDir = rootProject.file("shared-i18n/full")
+    val outDir = project.file("src/main/assets")
+    val rawTag = parsedVersion.rawTag
+    inputs.dir(assetsDir)
+    inputs.dir(fullI18nDir)
+    inputs.property("rawTag", rawTag)
+    outputs.dir(outDir)
+    doLast {
+        AdoktlPackaging.syncUnpackedResources(assetsDir, fullI18nDir, rawTag, outDir)
+    }
 }
 
 assetPack {

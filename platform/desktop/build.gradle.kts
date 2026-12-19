@@ -41,12 +41,25 @@ val expectedLwjglNativeTag: String? = when (uberTarget) {
 
 val bundledResourcePackDir = layout.buildDirectory.dir("generated/adoktlBundledPack")
 
-val syncDesktopBundledResources by tasks.registering(Sync::class) {
-    into(bundledResourcePackDir)
-    if (isFullVariant) {
-        val packTask = project(":core").tasks.named("buildResourcePack")
-        dependsOn(packTask)
-        from(packTask.map { it.outputs.files.singleFile })
+val syncDesktopBundledResources by tasks.registering {
+    val assetsDir = rootProject.file("shared-assets")
+    val fullI18nDir = rootProject.file("shared-i18n/full")
+    val outDir = bundledResourcePackDir
+    val rawTag = parsedVersion.rawTag
+    val full = isFullVariant
+    inputs.dir(assetsDir)
+    inputs.dir(fullI18nDir)
+    inputs.property("isFull", full)
+    inputs.property("rawTag", rawTag)
+    outputs.dir(outDir)
+    doLast {
+        val dir = outDir.get().asFile
+        if (full) {
+            AdoktlPackaging.syncUnpackedResources(assetsDir, fullI18nDir, rawTag, dir)
+        } else {
+            if (dir.exists()) dir.deleteRecursively()
+            dir.mkdirs()
+        }
     }
 }
 

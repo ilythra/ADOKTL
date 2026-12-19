@@ -218,6 +218,47 @@ object AdoktlPackaging {
         }
     }
 
+    fun syncUnpackedResources(
+        sharedAssetsDir: File,
+        fullI18nDir: File,
+        versionTag: String,
+        outDir: File
+    ) {
+        if (outDir.exists()) outDir.deleteRecursively()
+        outDir.mkdirs()
+
+        val indexEntries = ArrayList<String>()
+
+        fun copyTree(srcRoot: File, destPrefix: String) {
+            if (!srcRoot.exists()) return
+            srcRoot.walkTopDown()
+                .filter { it.isFile }
+                .sortedBy { it.relativeTo(srcRoot).invariantSeparatorsPath }
+                .forEach { f ->
+                    val rel = f.relativeTo(srcRoot).invariantSeparatorsPath
+                    val targetRel = "$destPrefix/$rel"
+                    val dest = File(outDir, targetRel)
+                    dest.parentFile?.mkdirs()
+                    f.copyTo(dest, overwrite = true)
+                    indexEntries.add(targetRel)
+                }
+        }
+
+        copyTree(File(sharedAssetsDir, "assets"), "assets")
+        copyTree(File(sharedAssetsDir, "sounds"), "sounds")
+        copyTree(fullI18nDir, "i18n")
+
+        val manifestJson = """
+            {
+              "format": "adoktl-resources",
+              "version": "${escapeKotlinString(versionTag)}",
+              "fileCount": ${indexEntries.size}
+            }
+        """.trimIndent() + "\n"
+        File(outDir, "manifest.json").writeText(manifestJson, Charsets.UTF_8)
+        File(outDir, "adoktl-resources.index").writeText(indexEntries.joinToString("\n") + "\n", Charsets.UTF_8)
+    }
+
     fun buildAdoktlResourcePack(
         sharedAssetsDir: File,
         fullI18nDir: File,

@@ -34,12 +34,25 @@ val syncAndroidI18nRes by tasks.registering {
     }
 }
 
-val syncBundledAssets by tasks.registering(Sync::class) {
-    into(generatedBundledAssetsDir)
-    if (isFullVariant && !useAssetPack) {
-        val packTask = project(":core").tasks.named("buildResourcePack")
-        dependsOn(packTask)
-        from(packTask.map { it.outputs.files.singleFile })
+val syncBundledAssets by tasks.registering {
+    val assetsDir = rootProject.file("shared-assets")
+    val fullI18nDir = rootProject.file("shared-i18n/full")
+    val outDir = generatedBundledAssetsDir
+    val rawTag = parsedVersion.rawTag
+    val shouldBundle = isFullVariant && !useAssetPack
+    inputs.dir(assetsDir)
+    inputs.dir(fullI18nDir)
+    inputs.property("shouldBundle", shouldBundle)
+    inputs.property("rawTag", rawTag)
+    outputs.dir(outDir)
+    doLast {
+        val dir = outDir.get().asFile
+        if (shouldBundle) {
+            AdoktlPackaging.syncUnpackedResources(assetsDir, fullI18nDir, rawTag, dir)
+        } else {
+            if (dir.exists()) dir.deleteRecursively()
+            dir.mkdirs()
+        }
     }
 }
 
@@ -99,6 +112,7 @@ android {
         targetSdk = 35
         versionCode = envVersionCode
         versionName = parsedVersion.displayVersion
+        resourceConfigurations += listOf("en", "zh-rCN")
     }
 
     if (useAssetPack) {
@@ -151,7 +165,7 @@ android {
     sourceSets {
         getByName("main") {
             res.srcDir(syncAndroidI18nRes.map { generatedSharedResDir.get() })
-            assets.srcDir(syncBundledAssets.map { it.destinationDir })
+            assets.srcDir(syncBundledAssets.map { generatedBundledAssetsDir.get() })
         }
     }
 
