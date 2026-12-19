@@ -40,3 +40,10 @@
 -dontwarn org.lwjgl.**
 -dontwarn org.jetbrains.skiko.**
 -dontwarn com.adoktl.platform.desktop.DesktopOpenGLBackend
+
+# Keep these hierarchies intact: ProGuard's optimizing/merging pass rewrites
+# GlPipeline's interface from GfxPipeline to another interface (UpdateCheckResult),
+# which fails at class load with IncompatibleClassChangeError.
+-keep interface com.adoktl.render.gfx.** { *; }
+-keep class * implements com.adoktl.render.gfx.GfxPipeline { *; }
+-keep interface com.adoktl.version.** { *; }
