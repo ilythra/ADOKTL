@@ -42,6 +42,7 @@ class BorderlessFullscreenController(
     private var savedExtendedState: Int = Frame.NORMAL
     private var savedFloatingBounds: Rectangle? = null
     private var savedWinRect: Rectangle? = null
+    private var savedNormalWinRect: Rectangle? = null
     private var savedWinStyle: Long = 0L
     private var savedFrameBackground: Color? = null
     private var activeHwnd: Long = 0L
@@ -59,6 +60,8 @@ class BorderlessFullscreenController(
         savedExtendedState = frame.extendedState
         if (savedExtendedState == Frame.NORMAL) {
             savedFloatingBounds = frame.bounds
+        } else {
+            savedFloatingBounds = null
         }
         savedFrameBackground = frame.background
         frame.background = Color.BLACK
@@ -68,6 +71,7 @@ class BorderlessFullscreenController(
         if (isWindows && hwnd != 0L) {
             activeHwnd = hwnd
             savedWinRect = readWin32Rect(hwnd)
+            savedNormalWinRect = null
             savedWinStyle = User32.GetWindowLongPtr(hwnd, User32.GWL_STYLE)
 
             val applyWin32Fullscreen = {
@@ -79,14 +83,18 @@ class BorderlessFullscreenController(
 
             if ((savedExtendedState and Frame.MAXIMIZED_BOTH) != 0) {
                 // Exit Swing/Windows maximized state first so Compose WindowState doesn't overwrite bounds afterwards.
+                // Capture the restored floating bounds before applyWin32Borderless overwrites rcNormalPosition.
                 frame.extendedState = Frame.NORMAL
                 delayedEnterTimer = Timer(40) {
+                    savedFloatingBounds = frame.bounds
+                    savedNormalWinRect = readWin32Rect(hwnd)
                     applyWin32Fullscreen()
                 }.apply {
                     isRepeats = false
                     start()
                 }
             } else {
+                savedNormalWinRect = savedWinRect
                 applyWin32Fullscreen()
             }
             return
@@ -95,6 +103,7 @@ class BorderlessFullscreenController(
         // Cross-platform non-exclusive borderless fallback.
         if (frame.extendedState != Frame.NORMAL) {
             frame.extendedState = Frame.NORMAL
+            savedFloatingBounds = frame.bounds
         }
         val gcBounds = frame.graphicsConfiguration.bounds
         val ins = frame.insets
@@ -130,18 +139,20 @@ class BorderlessFullscreenController(
         if (isWindows && hwnd != 0L && savedWinStyle != 0L) {
             MemoryStack.stackPush().use { stack ->
                 val err = stack.callocInt(1)
-                User32.SetWindowLongPtr(err, hwnd, User32.GWL_STYLE, savedWinStyle)
+                // Strip WS_MAXIMIZE so SetWindowPos restores the normal floating rect (and rcNormalPosition).
+                val restoredStyle = savedWinStyle and 0x01000000L.inv()
+                User32.SetWindowLongPtr(err, hwnd, User32.GWL_STYLE, restoredStyle)
                 val insertAfter = if (envTopmost) User32.HWND_TOPMOST else User32.HWND_NOTOPMOST
-                val r = savedWinRect
-                if ((savedExtendedState and Frame.MAXIMIZED_BOTH) == 0 && r != null) {
+                val normalRect = savedNormalWinRect ?: savedWinRect
+                if (normalRect != null) {
                     User32.SetWindowPos(
                         err,
                         hwnd,
                         insertAfter,
-                        r.x,
-                        r.y,
-                        r.width,
-                        r.height,
+                        normalRect.x,
+                        normalRect.y,
+                        normalRect.width,
+                        normalRect.height,
                         User32.SWP_FRAMECHANGED or User32.SWP_SHOWWINDOW
                     )
                 } else {
@@ -166,6 +177,7 @@ class BorderlessFullscreenController(
             }
             savedWinStyle = 0L
             savedWinRect = null
+            savedNormalWinRect = null
             activeHwnd = 0L
             savedFrameBackground?.let { frame.background = it }
             savedFrameBackground = null
