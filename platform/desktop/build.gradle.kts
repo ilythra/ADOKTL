@@ -158,6 +158,11 @@ compose.desktop {
     application {
         mainClass = "com.adoktl.platform.desktop.LauncherKt"
 
+        // JVM starts with the Aqua (light) appearance when it is not launched from a
+        // .app bundle, which makes AppKit dialogs and window title bars ignore the
+        // system dark mode.
+        jvmArgs += listOf("-Dapple.awt.application.appearance=system")
+
         nativeDistributions {
             modules(
                 "jdk.unsupported",
@@ -167,17 +172,25 @@ compose.desktop {
                 "java.sql",
                 "jdk.crypto.ec"
             )
-            targetFormats(
-                org.jetbrains.compose.desktop.application.dsl.TargetFormat.Dmg,
-                org.jetbrains.compose.desktop.application.dsl.TargetFormat.Msi,
-                org.jetbrains.compose.desktop.application.dsl.TargetFormat.Rpm,
-                org.jetbrains.compose.desktop.application.dsl.TargetFormat.Deb,
-                org.jetbrains.compose.desktop.application.dsl.TargetFormat.AppImage
-            )
+            // Compose Desktop only accepts the host OS formats: declaring AppImage on
+            // macOS fails configuration with "Unexpected target format for MacOS".
+            val hostOs = System.getProperty("os.name").lowercase()
+            when {
+                hostOs.contains("mac") -> targetFormats(
+                    org.jetbrains.compose.desktop.application.dsl.TargetFormat.Dmg
+                )
+                hostOs.contains("win") -> targetFormats(
+                    org.jetbrains.compose.desktop.application.dsl.TargetFormat.Msi
+                )
+                else -> targetFormats(
+                    org.jetbrains.compose.desktop.application.dsl.TargetFormat.Rpm,
+                    org.jetbrains.compose.desktop.application.dsl.TargetFormat.Deb,
+                    org.jetbrains.compose.desktop.application.dsl.TargetFormat.AppImage
+                )
+            }
             val verParts = parsedVersion.coreVersion.split('.').map { it.toIntOrNull() ?: 0 }
             val nativeMajor = verParts.getOrElse(0) { 1 }.coerceAtLeast(1)
             val nativePkgVersion = "$nativeMajor.${verParts.getOrElse(1) { 0 }}.${verParts.getOrElse(2) { 0 }}"
-
             packageName = "ADOKTL"
             packageVersion = nativePkgVersion
             description = "Pure player"
