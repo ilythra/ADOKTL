@@ -14,7 +14,7 @@ import java.nio.ByteBuffer
  * This class knows nothing about the game; it only implements the backend
  * contract. Future Vulkan/D3D12 backends implement the same interface.
  */
-class GlDevice : GfxDevice {
+class GlDevice : GfxDevice, DesktopNativeTextureDevice {
 
     override val backend: GfxBackendType = GfxBackendType.OPENGL
     override val backendInfo: String = "OpenGL 3.3 Core (LWJGL)"
@@ -144,18 +144,30 @@ class GlDevice : GfxDevice {
     }
 
     override fun createTexture(desc: GfxTextureDesc, rgbaPixels: ByteArray): GfxTexture {
+        val pixels = ensureUploadScratch(rgbaPixels.size)
+        pixels.clear()
+        pixels.put(rgbaPixels).flip()
+        return createTextureDirect(desc, pixels)
+    }
+
+    override fun createTextureDirect(desc: GfxTextureDesc, rgbaBuffer: ByteBuffer): GfxTexture {
         val id = glGenTextures()
         ownedTextures.add(id)
         glBindTexture(GL_TEXTURE_2D, id)
         val internal = if (desc.format == GfxTextureFormat.RGBA8_SRGB) GL_SRGB8_ALPHA8 else GL_RGBA8
         var uploadW = desc.width
         var uploadH = desc.height
+        val src = if (rgbaBuffer.isDirect) {
+            rgbaBuffer.duplicate()
+        } else {
+            ensureUploadScratch(rgbaBuffer.remaining()).also { scratch ->
+                scratch.clear()
+                scratch.put(rgbaBuffer.duplicate()).flip()
+            }
+        }
         while (glGetError() != GL_NO_ERROR) { /* clear prior GL error */ }
         val uploadedOk = try {
-            val pixels = ensureUploadScratch(rgbaPixels.size)
-            pixels.clear()
-            pixels.put(rgbaPixels).flip()
-            glTexImage2D(GL_TEXTURE_2D, 0, internal, uploadW, uploadH, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels)
+            glTexImage2D(GL_TEXTURE_2D, 0, internal, uploadW, uploadH, 0, GL_RGBA, GL_UNSIGNED_BYTE, src)
             glGetError() == GL_NO_ERROR
         } catch (t: Throwable) {
             DebugLog.log("Texture upload failed (${uploadW}x${uploadH}): ${t.message}")

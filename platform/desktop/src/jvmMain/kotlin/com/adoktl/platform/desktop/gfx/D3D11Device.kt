@@ -9,7 +9,7 @@ import java.nio.ByteBuffer
  * Windows Direct3D 11 implementation of [GfxDevice] using pure-JVM [D3D11Native] bindings
  * and HLSL Shader Model 5.0 shaders from [HlslShaders].
  */
-class D3D11Device : GfxDevice {
+class D3D11Device : GfxDevice, DesktopNativeTextureDevice {
 
     override val backend: GfxBackendType = GfxBackendType.DIRECT3D11
     override var backendInfo: String = "Direct3D 11"
@@ -280,6 +280,13 @@ class D3D11Device : GfxDevice {
     }
 
     override fun createTexture(desc: GfxTextureDesc, rgbaPixels: ByteArray): GfxTexture {
+        val buf = ensureUploadScratch(rgbaPixels.size)
+        buf.clear()
+        buf.put(rgbaPixels).flip()
+        return createTextureDirect(desc, buf)
+    }
+
+    override fun createTextureDirect(desc: GfxTextureDesc, rgbaBuffer: ByteBuffer): GfxTexture {
         val w = desc.width.coerceAtLeast(1)
         val h = desc.height.coerceAtLeast(1)
         val format = if (desc.format == GfxTextureFormat.RGBA8_SRGB) {
@@ -287,35 +294,58 @@ class D3D11Device : GfxDevice {
         } else {
             D3D11Native.DXGI_FORMAT_R8G8B8A8_UNORM
         }
-        val rowPitch = w * 4
-        val buf = ensureUploadScratch(rgbaPixels.size)
-        buf.clear()
-        buf.put(rgbaPixels).flip()
-
-        val texPtr: Long
-        val srvPtr: Long
-        if (desc.generateMipmaps) {
-            texPtr = D3D11Native.createTexture2D(
-                dev, w, h, 0, format,
-                D3D11Native.D3D11_BIND_SHADER_RESOURCE or D3D11Native.D3D11_BIND_RENDER_TARGET,
-                D3D11Native.D3D11_RESOURCE_MISC_GENERATE_MIPS,
-                null, 0
-            )
-            D3D11Native.updateSubresource(ctx, texPtr, buf, rowPitch)
-            srvPtr = D3D11Native.createSrvTexture2D(dev, texPtr, format)
-            D3D11Native.generateMips(ctx, srvPtr)
+        val samplerKey = (if (desc.linearFilter) 2 else 0) + (if (desc.clampToEdge) 1 else 0)
+        val buf = if (rgbaBuffer.isDirect) {
+            rgbaBuffer.duplicate()
         } else {
+            ensureUploadScratch(rgbaBuffer.remaining()).also { scratch ->
+                scratch.clear()
+                scratch.put(rgbaBuffer.duplicate()).flip()
+            }
+        }
+        val rowPitch = w * 4
+        var texPtr = 0L
+        var srvPtr = 0L
+        var uploadW = w
+        var uploadH = h
+        try {
+            if (desc.generateMipmaps) {
+                texPtr = D3D11Native.createTexture2D(
+                    dev, w, h, 0, format,
+                    D3D11Native.D3D11_BIND_SHADER_RESOURCE or D3D11Native.D3D11_BIND_RENDER_TARGET,
+                    D3D11Native.D3D11_RESOURCE_MISC_GENERATE_MIPS,
+                    null, 0
+                )
+                D3D11Native.updateSubresource(ctx, texPtr, buf, rowPitch)
+                srvPtr = D3D11Native.createSrvTexture2D(dev, texPtr, format)
+                D3D11Native.generateMips(ctx, srvPtr)
+            } else {
+                texPtr = D3D11Native.createTexture2D(
+                    dev, w, h, 1, format,
+                    D3D11Native.D3D11_BIND_SHADER_RESOURCE,
+                    0, buf, rowPitch
+                )
+                srvPtr = D3D11Native.createSrvTexture2D(dev, texPtr, format)
+            }
+        } catch (t: Throwable) {
+            DebugLog.log("D3D11 texture upload failed (${w}x${h}): ${t.message}; using 1x1 placeholder")
+            if (srvPtr != 0L) { D3D11Native.comRelease(srvPtr); srvPtr = 0L }
+            if (texPtr != 0L) { D3D11Native.comRelease(texPtr); texPtr = 0L }
+            uploadW = 1
+            uploadH = 1
+            val blank = ensureUploadScratch(4)
+            blank.clear()
+            blank.putInt(0).flip()
             texPtr = D3D11Native.createTexture2D(
-                dev, w, h, 1, format,
+                dev, 1, 1, 1, format,
                 D3D11Native.D3D11_BIND_SHADER_RESOURCE,
-                0, buf, rowPitch
+                0, blank, 4
             )
             srvPtr = D3D11Native.createSrvTexture2D(dev, texPtr, format)
         }
         ownedTextures.add(texPtr)
         ownedSrvs.add(srvPtr)
-        val samplerKey = (if (desc.linearFilter) 2 else 0) + (if (desc.clampToEdge) 1 else 0)
-        return D3DTexture(texPtr, srvPtr, samplerStates[samplerKey]!!, w, h, desc.logicalWidth, desc.logicalHeight)
+        return D3DTexture(texPtr, srvPtr, samplerStates[samplerKey]!!, uploadW, uploadH, desc.logicalWidth, desc.logicalHeight)
     }
 
     private fun buildInputElements(desc: GfxPipelineDesc): List<D3D11Native.InputElement> {

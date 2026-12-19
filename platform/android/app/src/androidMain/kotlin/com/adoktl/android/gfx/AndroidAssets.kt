@@ -291,7 +291,7 @@ object AndroidAssets {
 
         var targetEdge = min(2048, glMaxTex)
         var compressedBytes = estimateCompressedBytes(probe, targetEdge)
-        for (candidate in intArrayOf(1024, 512)) {
+        for (candidate in intArrayOf(1536, 1024, 768, 512, 384, 256, 192, 128)) {
             val capped = min(candidate, glMaxTex)
             if (compressedBytes <= (effectiveRam * 45L) / 100L) break
             targetEdge = capped

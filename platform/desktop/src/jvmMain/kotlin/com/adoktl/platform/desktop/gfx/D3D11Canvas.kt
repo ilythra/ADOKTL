@@ -13,7 +13,8 @@ import kotlin.math.roundToInt
 class D3D11Canvas(
     private val onInit: (device: D3D11Device) -> Unit,
     private val onPaint: (widthPx: Int, heightPx: Int) -> Unit,
-    private val onDispose: () -> Unit
+    private val onDispose: () -> Unit,
+    private val onInitFailed: (Throwable) -> Unit = {}
 ) : Canvas() {
 
     private var d3dDevice: D3D11Device? = null
@@ -49,7 +50,8 @@ class D3D11Canvas(
                 initFailed = true
                 d3dDevice?.dispose()
                 d3dDevice = null
-                throw t
+                onInitFailed(t)
+                return
             }
         }
         onPaint(w, h)

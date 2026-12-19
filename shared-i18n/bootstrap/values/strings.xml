@@ -32,4 +32,12 @@
     <string name="close">Close</string>
     <string name="dismiss">Dismiss</string>
     <string name="unknown_error">Unknown error</string>
+    <string name="folder_access_title">Folder Access Needed</string>
+    <string name="folder_access_message">This chart references companion audio or image files. Under Android Scoped Storage, opening a single document does not grant sibling file access.\n\nGrant folder access once (or enable All Files Access in Settings to skip folder prompts).</string>
+    <string name="folder_access_grant">Grant Folder</string>
+    <string name="folder_access_chart_only">Chart Only</string>
+    <string name="keepalive_channel_name">Chart Loading &amp; Playback</string>
+    <string name="keepalive_channel_desc">Keeps ADOKTL active while loading large charts or playing audio</string>
+    <string name="keepalive_running_bg">Running in background</string>
+    <string name="keepalive_loading_bg">Loading chart in background…</string>
 </resources>

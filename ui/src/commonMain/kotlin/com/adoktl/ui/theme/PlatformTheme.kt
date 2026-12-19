@@ -24,3 +24,5 @@ expect fun SyncPlatformSystemBars(darkTheme: Boolean)
 expect fun supportsDynamicColor(): Boolean
 
 expect fun supportsDirectX(): Boolean
+
+expect fun supportsVulkan(): Boolean

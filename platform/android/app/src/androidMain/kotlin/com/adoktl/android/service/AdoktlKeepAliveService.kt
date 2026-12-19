@@ -14,6 +14,9 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.adoktl.android.MainActivity
 import com.adoktl.android.R
+import com.adoktl.resources.ResourcePackManager
+import com.adoktl.settings.SettingsStore
+import com.adoktl.ui.i18n.resolveStrings
 import com.adoktl.util.DebugLog
 
 class AdoktlKeepAliveService : Service() {
@@ -26,11 +29,15 @@ class AdoktlKeepAliveService : Service() {
             return START_NOT_STICKY
         }
 
-        val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "ADOKTL"
-        val text = intent?.getStringExtra(EXTRA_TEXT)?.takeIf { it.isNotBlank() } ?: "Running in background"
+        val strings = resolveStrings(
+            SettingsStore.load().language,
+            ResourcePackManager.state.value.availableLanguages
+        )
+        val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: strings.appName
+        val text = intent?.getStringExtra(EXTRA_TEXT)?.takeIf { it.isNotBlank() } ?: strings.keepaliveRunningBg
         val isPlayback = intent?.getBooleanExtra(EXTRA_PLAYBACK, false) ?: false
 
-        ensureChannel()
+        ensureChannel(strings.keepaliveChannelName, strings.keepaliveChannelDesc)
         val notification = buildNotification(title, text)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -62,16 +69,16 @@ class AdoktlKeepAliveService : Service() {
         stopSelf()
     }
 
-    private fun ensureChannel() {
+    private fun ensureChannel(channelName: String, channelDesc: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(NotificationManager::class.java) ?: return
             if (nm.getNotificationChannel(CHANNEL_ID) == null) {
                 val ch = NotificationChannel(
                     CHANNEL_ID,
-                    "Chart Loading & Playback",
+                    channelName,
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
-                    description = "Keeps ADOKTL active while loading large charts or playing audio"
+                    description = channelDesc
                     setShowBadge(false)
                 }
                 nm.createNotificationChannel(ch)

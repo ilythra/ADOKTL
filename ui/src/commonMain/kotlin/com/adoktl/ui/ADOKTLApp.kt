@@ -350,7 +350,7 @@ fun ADOKTLApp(
                     )
 
                     openErrorMessage?.let { rawErr ->
-                        val displayErr = if (rawErr == "NO_LEVELS_IN_ZIP") strings.zipNoLevelsError else rawErr
+                        val displayErr = strings.localizeErrorMessage(rawErr)
                         AlertDialog(
                             onDismissRequest = { openErrorMessage = null },
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,

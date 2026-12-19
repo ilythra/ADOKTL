@@ -76,7 +76,12 @@ class ResourceTransferController {
         showUrlDialog = true
     }
 
-    fun startDownload(url: String, invalidMsg: String, failedFmt: (String) -> String) {
+    fun startDownload(
+        url: String,
+        invalidMsg: String,
+        failedFmt: (String) -> String,
+        unknownErr: String
+    ) {
         showUrlDialog = false
         errorMessage = null
         isWorking = true
@@ -96,7 +101,7 @@ class ResourceTransferController {
                 val msg = if (t.message?.contains("Invalid", ignoreCase = true) == true) {
                     invalidMsg
                 } else {
-                    failedFmt(t.message ?: "Error")
+                    failedFmt(t.message ?: unknownErr)
                 }
                 errorMessage = msg
             } finally {
@@ -350,7 +355,8 @@ fun ResourceTransferDialogs(controller: ResourceTransferController) {
                         controller.startDownload(
                             url = controller.urlInput,
                             invalidMsg = strings.resourceInvalidError,
-                            failedFmt = strings.resourceDownloadFailed
+                            failedFmt = strings.resourceDownloadFailed,
+                            unknownErr = strings.unknownError
                         )
                     },
                     enabled = controller.urlInput.isNotBlank()

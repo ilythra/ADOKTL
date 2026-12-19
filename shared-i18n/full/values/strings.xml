@@ -2,7 +2,7 @@
 <resources>
     <!-- Welcome & Workspace -->
     <string name="open_level">Open Level</string>
-    <string name="welcome_subtitle">Pure player</string>
+    <string name="welcome_subtitle">Professional chart player</string>
     <string name="recent_charts">Recent Charts</string>
     <string name="recent_charts_empty">No recent charts yet. Open an .adofai, .zip, or .ilytx file to start.</string>
     <string name="open_level_subtitle">Supports .adofai, .zip archives, and .ilytx packages</string>
@@ -71,6 +71,9 @@
     <string name="stage_loading_music">Loading music</string>
     <string name="stage_loading_hitsounds">Loading hitsounds</string>
     <string name="stage_synthesizing_hitsounds">Synthesizing hitsounds</string>
+    <string name="stage_loading_audio_textures">Loading audio &amp; textures</string>
+    <string name="stage_decoding_audio">Decoding audio</string>
+    <string name="stage_reading_texture_metadata">Reading texture metadata</string>
     <string name="stage_decoding_textures">Loading decoration textures</string>
     <string name="stage_uploading_textures">Uploading GPU textures</string>
     <string name="stage_initializing_preview">Initializing preview</string>
@@ -133,6 +136,10 @@
     <string name="renderer_auto">Auto</string>
     <string name="renderer_opengl">OpenGL</string>
     <string name="renderer_directx">DirectX 11</string>
+    <string name="renderer_vulkan">Vulkan</string>
+    <string name="backend_fallback_title">Graphics Backend Fallback</string>
+    <string name="backend_fallback_message">Failed to initialize %1$s (%2$s). Automatically switched to %3$s.</string>
+    <string name="backend_unsupported_reason">Not supported on this device</string>
     <string name="render_pipeline">Pipeline</string>
     <string name="pipeline_sync">Sync</string>
     <string name="pipeline_async">Async</string>
@@ -168,6 +175,7 @@
 
     <string name="section_about">Version &amp; Updates</string>
     <string name="version_title">Current Version</string>
+    <string name="license_title">License</string>
     <string name="channel_stable">Stable</string>
     <string name="channel_beta">Beta</string>
     <string name="channel_alpha">Alpha</string>
@@ -199,4 +207,24 @@
     <string name="zip_dialog_hint">Select an .adofai file from this ZIP archive to load.</string>
     <string name="import_error_title">Failed to Open File</string>
     <string name="zip_no_levels_error">No .adofai chart file was found inside this ZIP archive.</string>
+    <string name="select_adofai_file">Select Chart File</string>
+    <string name="file_picker_select_level_title">Select Level (.adofai / .zip / .ilytx)</string>
+    <string name="file_picker_filter_all">Charts &amp; Packages (*.adofai, *.zip, *.ilytx)</string>
+    <string name="file_picker_filter_adofai">ADOFAI Chart (*.adofai)</string>
+    <string name="file_picker_filter_zip">ZIP Archive (*.zip)</string>
+    <string name="file_picker_filter_ilytx">Compressed Chart Package (*.ilytx)</string>
+    <string name="file_picker_filter_resource">ADOKTL Resource Files (*.adoktl.xz)</string>
+    <string name="error_failed_read_zip">Failed to read ZIP archive</string>
+    <string name="error_failed_open_file">Failed to open selected file</string>
+    <string name="error_oom_textures">Out of memory while loading textures (%1$s)</string>
+    <string name="browse_folder">Browse Folder</string>
+    <string name="opening">Opening…</string>
+    <string name="folder_access_title">Folder Access Needed</string>
+    <string name="folder_access_message">This chart references companion audio or image files. Under Android Scoped Storage, opening a single document does not grant sibling file access.\n\nGrant folder access once (or enable All Files Access in Settings to skip folder prompts).</string>
+    <string name="folder_access_grant">Grant Folder</string>
+    <string name="folder_access_chart_only">Chart Only</string>
+    <string name="keepalive_channel_name">Chart Loading &amp; Playback</string>
+    <string name="keepalive_channel_desc">Keeps ADOKTL active while loading large charts or playing audio</string>
+    <string name="keepalive_running_bg">Running in background</string>
+    <string name="keepalive_loading_bg">Loading chart in background…</string>
 </resources>

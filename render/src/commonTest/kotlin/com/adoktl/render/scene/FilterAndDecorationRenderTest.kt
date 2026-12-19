@@ -44,10 +44,20 @@ class FilterAndDecorationRenderTest {
         override val backendInfo: String = "ParityFake"
         override val stats: GfxStats = GfxStats()
 
+        data class DecoDrawRecord(
+            val maskMode: Float,
+            val maskCount: Float,
+            val maskTextures: Map<Int, GfxTexture>
+        )
+
         val tilePipelines = ArrayList<Pipe>()
         val drawEvents = ArrayList<String>()
+        val decoDraws = ArrayList<DecoDrawRecord>()
         private var currentPipe: Pipe? = null
         private var lastInstanceCount = 0
+        private var lastMaskMode = 0f
+        private var lastMaskCount = 0f
+        private val boundMaskTextures = HashMap<Int, GfxTexture>()
 
         override fun createBuffer(desc: GfxBufferDesc, floatData: FloatArray?, intData: IntArray?): GfxBuffer =
             Buf(desc.sizeBytes)
@@ -83,12 +93,24 @@ class FilterAndDecorationRenderTest {
         override fun bindVertexBuffer(buffer: GfxBuffer) {}
         override fun bindIndexBuffer(buffer: GfxBuffer) {}
         override fun bindInstanceBuffer(buffer: GfxBuffer) {}
-        override fun setUniform1f(name: String, value: Float) {}
+        override fun setUniform1f(name: String, value: Float) {
+            when (name) {
+                "uMaskMode" -> lastMaskMode = value
+                "uMaskCount" -> lastMaskCount = value
+            }
+        }
         override fun setUniform2f(name: String, x: Float, y: Float) {}
         override fun setUniform3f(name: String, x: Float, y: Float, z: Float) {}
         override fun setUniform4f(name: String, x: Float, y: Float, z: Float, w: Float) {}
         override fun setUniformMat4(name: String, value: FloatArray) {}
-        override fun setUniformTexture(name: String, texture: GfxTexture, unit: Int) {}
+        override fun setUniformTexture(name: String, texture: GfxTexture, unit: Int) {
+            when (name) {
+                "uMaskTex0" -> boundMaskTextures[0] = texture
+                "uMaskTex1" -> boundMaskTextures[1] = texture
+                "uMaskTex2" -> boundMaskTextures[2] = texture
+                "uMaskTex3" -> boundMaskTextures[3] = texture
+            }
+        }
         override fun drawIndexed(indexCount: Int, instanceCount: Int) {
             val pipe = currentPipe ?: return
             lastInstanceCount = instanceCount
@@ -97,7 +119,10 @@ class FilterAndDecorationRenderTest {
                     val tag = if (pipe == tilePipelines.firstOrNull()) "TILE" else "OBJ_FLOOR"
                     drawEvents.add("$tag:$instanceCount")
                 }
-                GfxPipelineKey.DECO -> drawEvents.add("DECO:$instanceCount")
+                GfxPipelineKey.DECO -> {
+                    drawEvents.add("DECO:$instanceCount")
+                    decoDraws.add(DecoDrawRecord(lastMaskMode, lastMaskCount, boundMaskTextures.toMap()))
+                }
                 else -> Unit
             }
         }
@@ -290,5 +315,217 @@ class FilterAndDecorationRenderTest {
         val marginX = (fontH * 0.55f).coerceIn(6f, 12f)
         val maxSublineWidth = text.split('\n').maxOf { it.length } * fontH * charAspect * 0.72f
         assertTrue(marginX * 2f + maxSublineWidth <= width.toFloat(), "HUD width ${marginX * 2f + maxSublineWidth} exceeded $width")
+    }
+
+    private fun imageDeco(
+        id: Int,
+        imageIndex: Int,
+        x: Double,
+        y: Double,
+        scaleX: Double,
+        scaleY: Double,
+        depth: Int = -1,
+        masking: DecorationMasking = DecorationMasking.None,
+        maskRange: Boolean = false,
+        maskFront: Int = -1,
+        maskBack: Int = -1,
+        a: Float = 1f
+    ) = DecorationRenderItem(
+        id = id,
+        order = id,
+        kind = DecorationKind.Image,
+        imageIndex = imageIndex,
+        origImageIndex = -1,
+        origWidth = 0f,
+        origHeight = 0f,
+        textIndex = -1,
+        fontName = "Default",
+        x = x,
+        y = y,
+        angleDeg = 0.0,
+        scaleX = scaleX,
+        scaleY = scaleY,
+        tileRepeatX = 1f,
+        tileRepeatY = 1f,
+        r = 0f, g = 0f, b = 0f, a = a,
+        depth = depth,
+        blend = DecorationBlend.None,
+        masking = masking,
+        maskRange = maskRange,
+        maskFront = maskFront,
+        maskBack = maskBack,
+        smoothing = true,
+        visible = true
+    )
+
+    @Test
+    fun offscreenMasksDoNotEvictVisibleLetterboxMask() {
+        val device = ParityRecordingDevice()
+        val renderer = SceneRenderer(device)
+        val offscreenTex = ParityRecordingDevice.Tex(200, 200)
+        val visibleMaskTex = ParityRecordingDevice.Tex(200, 200)
+        val coverTex = ParityRecordingDevice.Tex(200, 200)
+        renderer.setAssets(SceneAssets(decorationTextures = listOf(offscreenTex, visibleMaskTex, coverTex)))
+
+        val masks = ArrayList<DecorationRenderItem>()
+        for (i in 0 until 8) {
+            masks.add(imageDeco(id = i, imageIndex = 0, x = 1.22e7, y = 1.22e7, scaleX = 2.77, scaleY = 2.77, masking = DecorationMasking.Mask))
+        }
+        // Camera-centered mask with opacity 0 and swapped depth bounds (maskFront > maskBack)
+        masks.add(
+            imageDeco(
+                id = 3130,
+                imageIndex = 1,
+                x = 0.0,
+                y = 0.0,
+                scaleX = 1000.0,
+                scaleY = 15.0,
+                masking = DecorationMasking.Mask,
+                maskRange = true,
+                maskFront = -9990,
+                maskBack = -9999,
+                a = 0f
+            )
+        )
+        val cover = imageDeco(
+            id = 3129,
+            imageIndex = 2,
+            x = 0.0,
+            y = 0.0,
+            scaleX = 1000.0,
+            scaleY = 1000.0,
+            depth = -9999,
+            masking = DecorationMasking.VisibleOutsideMask
+        )
+        val snapshot = FrameSnapshot(
+            state = PlayState.PLAYING,
+            timeInLevel = 242.0,
+            currentTile = 0,
+            totalTiles = 1,
+            completedTiles = 0,
+            combo = 0,
+            maxCombo = 0,
+            score = 0,
+            judgement = null,
+            camera = CameraRenderInfo(0.0, 0.0, 0.0, 150.0, 10.0, 1.0),
+            planets = emptyList(),
+            trails = emptyMap(),
+            tiles = emptyList(),
+            background = 0xFF000000.toInt(),
+            hits = emptyList(),
+            frontDecorations = listOf(cover),
+            decorationMasks = masks,
+            progress = 0.0
+        )
+
+        renderer.beginFrame(1280, 720, 0xFF000000.toInt())
+        renderer.render(snapshot)
+        renderer.endFrame()
+
+        assertEquals(1, device.decoDraws.size)
+        val draw = device.decoDraws[0]
+        assertEquals(2f, draw.maskMode)
+        assertEquals(1f, draw.maskCount)
+        assertTrue(draw.maskTextures[0] === visibleMaskTex, "Expected visibleMaskTex in slot 0, got ${draw.maskTextures[0]}")
+    }
+
+    @Test
+    fun customRangeMaskPrioritizedOverGlobalMasksAndOffscreenInsideMaskSkipped() {
+        val device = ParityRecordingDevice()
+        val renderer = SceneRenderer(device)
+        val globalTex = ParityRecordingDevice.Tex(200, 200)
+        val customTex = ParityRecordingDevice.Tex(200, 200)
+        val itemTex = ParityRecordingDevice.Tex(200, 200)
+        val offscreenTex = ParityRecordingDevice.Tex(200, 200)
+        renderer.setAssets(SceneAssets(decorationTextures = listOf(globalTex, customTex, itemTex, offscreenTex)))
+
+        val masks = ArrayList<DecorationRenderItem>()
+        for (i in 0 until 4) {
+            masks.add(imageDeco(id = i, imageIndex = 0, x = 0.0, y = 0.0, scaleX = 20.0, scaleY = 20.0, masking = DecorationMasking.Mask))
+        }
+        masks.add(
+            imageDeco(
+                id = 10,
+                imageIndex = 1,
+                x = 0.0,
+                y = 0.0,
+                scaleX = 20.0,
+                scaleY = 20.0,
+                masking = DecorationMasking.Mask,
+                maskRange = true,
+                maskFront = -10,
+                maskBack = -5
+            )
+        )
+        val targetedItem = imageDeco(
+            id = 20,
+            imageIndex = 2,
+            x = 0.0,
+            y = 0.0,
+            scaleX = 5.0,
+            scaleY = 5.0,
+            depth = -8,
+            masking = DecorationMasking.VisibleOutsideMask
+        )
+        val snapshot1 = FrameSnapshot(
+            state = PlayState.PLAYING,
+            timeInLevel = 10.0,
+            currentTile = 0,
+            totalTiles = 1,
+            completedTiles = 0,
+            combo = 0,
+            maxCombo = 0,
+            score = 0,
+            judgement = null,
+            camera = CameraRenderInfo(0.0, 0.0, 0.0, 100.0, 10.0, 1.0),
+            planets = emptyList(),
+            trails = emptyMap(),
+            tiles = emptyList(),
+            background = 0xFF000000.toInt(),
+            hits = emptyList(),
+            frontDecorations = listOf(targetedItem),
+            decorationMasks = masks,
+            progress = 0.0
+        )
+
+        renderer.beginFrame(1280, 720, 0xFF000000.toInt())
+        renderer.render(snapshot1)
+        renderer.endFrame()
+
+        assertEquals(1, device.decoDraws.size)
+        val draw = device.decoDraws[0]
+        assertEquals(4f, draw.maskCount)
+        assertTrue(draw.maskTextures.values.any { it === customTex }, "Expected custom-range mask to be prioritized among the 4 bound masks")
+
+        // Second check: VisibleInsideMask whose only mask is off-screen must be skipped completely.
+        device.decoDraws.clear()
+        val offscreenOnlyMask = imageDeco(
+            id = 30,
+            imageIndex = 3,
+            x = 1.22e7,
+            y = 1.22e7,
+            scaleX = 5.0,
+            scaleY = 5.0,
+            masking = DecorationMasking.Mask
+        )
+        val insideItem = imageDeco(
+            id = 31,
+            imageIndex = 2,
+            x = 0.0,
+            y = 0.0,
+            scaleX = 5.0,
+            scaleY = 5.0,
+            depth = -1,
+            masking = DecorationMasking.VisibleInsideMask
+        )
+        val snapshot2 = snapshot1.copy(
+            frontDecorations = listOf(insideItem),
+            decorationMasks = listOf(offscreenOnlyMask)
+        )
+        renderer.beginFrame(1280, 720, 0xFF000000.toInt())
+        renderer.render(snapshot2)
+        renderer.endFrame()
+
+        assertEquals(0, device.decoDraws.size)
     }
 }

@@ -77,6 +77,7 @@ import com.adoktl.ui.theme.ThemePreset
 import com.adoktl.ui.theme.rememberAppIconPainter
 import com.adoktl.ui.theme.supportsDirectX
 import com.adoktl.ui.theme.supportsDynamicColor
+import com.adoktl.ui.theme.supportsVulkan
 import com.adoktl.version.BuildVersion
 import com.adoktl.version.ReleaseChannel
 import com.adoktl.version.UpdateCheckResult
@@ -179,6 +180,7 @@ fun SettingsScreen(
     val rendererSummary = when (settings.renderer.lowercase()) {
         "opengl" -> strings.rendererOpenGl
         "directx", "d3d11" -> strings.rendererDirectX
+        "vulkan", "vk" -> strings.rendererVulkan
         else -> strings.rendererAuto
     }
     val pipelineSummary = when (settings.renderMethod.lowercase()) {
@@ -188,7 +190,7 @@ fun SettingsScreen(
     val framerateSummary = when (settings.targetFramerate.lowercase()) {
         "auto" -> strings.framerateAuto
         "unlimited" -> strings.framerateUnlimited
-        else -> "${settings.targetFramerate} FPS"
+        else -> "${settings.targetFramerate} ${strings.fpsUnit}"
     }
     val sourceSummary = when (resourceState.source) {
         ResourceSource.EXTERNAL -> strings.resourceStatusExternal
@@ -367,13 +369,15 @@ fun SettingsScreen(
                                         },
                                         trailingContent = { NavigationChevron() },
                                         supportingContent = {
-                                            val trailSummary = if (settings.showTrail) {
-                                                if (settings.trailSampleMode == "fixed") strings.trailSamplingFixed else strings.trailSamplingBpm
-                                            } else {
-                                                strings.cancel
-                                            }
                                             val parts = buildList {
-                                                if (settings.showTrail) add("${strings.planetTrailTitle} ($trailSummary)")
+                                                if (settings.showTrail) {
+                                                    val trailSummary = if (settings.trailSampleMode == "fixed") {
+                                                        strings.trailSamplingFixed
+                                                    } else {
+                                                        strings.trailSamplingBpm
+                                                    }
+                                                    add("${strings.planetTrailTitle} ($trailSummary)")
+                                                }
                                                 if (settings.showStats) add(strings.fpsHudTitle)
                                             }
                                             if (parts.isNotEmpty()) Text(parts.joinToString(" · "))
@@ -578,20 +582,32 @@ fun SettingsScreen(
                                             add("auto" to strings.rendererAuto)
                                             add("opengl" to strings.rendererOpenGl)
                                             if (supportsDirectX()) add("directx" to strings.rendererDirectX)
+                                            if (supportsVulkan()) add("vulkan" to strings.rendererVulkan)
                                         }
-                                        ConnectedSegmentedButtons(
-                                            options = rendererOptions,
-                                            selected = settings.renderer,
-                                            onSelect = { onUpdateSettings(settings.copy(renderer = it)) },
-                                            iconProvider = { mode ->
-                                                when (mode) {
-                                                    "opengl" -> Icons.Default.DeveloperBoard
-                                                    "directx" -> Icons.Default.Bolt
-                                                    else -> Icons.Default.AutoAwesome
-                                                }
-                                            },
-                                            alwaysShowIcon = true
-                                        )
+                                        val rendererIcon: (String) -> androidx.compose.ui.graphics.vector.ImageVector = { mode ->
+                                            when (mode) {
+                                                "opengl" -> Icons.Default.DeveloperBoard
+                                                "directx" -> Icons.Default.Bolt
+                                                "vulkan" -> Icons.Default.Layers
+                                                else -> Icons.Default.AutoAwesome
+                                            }
+                                        }
+                                        if (rendererOptions.size <= 3) {
+                                            ConnectedSegmentedButtons(
+                                                options = rendererOptions,
+                                                selected = settings.renderer,
+                                                onSelect = { onUpdateSettings(settings.copy(renderer = it)) },
+                                                iconProvider = rendererIcon,
+                                                alwaysShowIcon = true
+                                            )
+                                        } else {
+                                            MaterialChoiceChips(
+                                                options = rendererOptions,
+                                                selected = settings.renderer,
+                                                onSelect = { onUpdateSettings(settings.copy(renderer = it)) },
+                                                iconProvider = rendererIcon
+                                            )
+                                        }
                                     }
                                     formItem(
                                         leadingContent = { CardGroupIcon(Icons.Default.Layers, containerColor = badgeBg, contentColor = badgeFg) },
@@ -916,8 +932,8 @@ fun SettingsScreen(
                                     )
                                     item(
                                         leadingContent = { CardGroupIcon(Icons.Default.Gavel, containerColor = badgeBg, contentColor = badgeFg) },
-                                        headlineContent = { Text("BSD 3-Clause") },
-                                        supportingContent = { Text(strings.appName) }
+                                        headlineContent = { Text(strings.licenseTitle) },
+                                        supportingContent = { Text("BSD 3-Clause") }
                                     )
 
                                     val (updateIcon, updateDesc) = when (val st = updateState) {

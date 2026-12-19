@@ -48,7 +48,9 @@ class BorderlessFullscreenController(
     private var activeHwnd: Long = 0L
     private var topmostResetTimer: Timer? = null
     private var delayedEnterTimer: Timer? = null
+    @Volatile var exitTooltip: String = "F11 / Esc"
     private var exitOverlay: JWindow? = null
+    private var exitPanel: JPanel? = null
     private var overlayHovered: Boolean = false
 
     fun enter(frame: Frame, envTopmost: Boolean, onApplied: () -> Unit) {
@@ -307,6 +309,7 @@ class BorderlessFullscreenController(
 
     private fun showExitOverlay(frame: Frame) {
         val overlay = exitOverlay ?: createExitOverlay(frame).also { exitOverlay = it }
+        exitPanel?.toolTipText = exitTooltip
         val gcBounds = frame.graphicsConfiguration.bounds
         val size = 40
         val margin = 14
@@ -342,7 +345,7 @@ class BorderlessFullscreenController(
             init {
                 isOpaque = false
                 cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
-                toolTipText = "F11 / Esc"
+                toolTipText = exitTooltip
                 addMouseListener(object : MouseAdapter() {
                     override fun mouseEntered(e: MouseEvent) {
                         overlayHovered = true
@@ -400,6 +403,7 @@ class BorderlessFullscreenController(
                 g2.dispose()
             }
         }
+        exitPanel = panel
         win.contentPane = panel
         return win
     }

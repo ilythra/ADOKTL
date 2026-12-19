@@ -4,6 +4,7 @@ import com.adoktl.render.gfx.*
 import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.File
+import java.nio.ByteBuffer
 import java.nio.file.Files
 import javax.imageio.ImageIO
 import kotlin.test.Test
@@ -226,5 +227,123 @@ class DesktopAssetsStbTest {
         assertEquals(5, merged.iconAtlasRows)
         assertEquals(0.52f, merged.iconSize)
         assertEquals(1, merged.decorationTextTextures.size)
+    }
+
+    @Test
+    fun massiveChartAssessmentStepsDownTo256OrLower() {
+        // Mirrors a ~2,800-image 13.6 GB raw chart (e.g. 1024x1024 & 1280x720 sprites).
+        val items = List(2800) {
+            DesktopAssets.TextureProbeItem(width = 1100, height = 1100)
+        }
+        val raw = items.sumOf { it.rawBytes }
+        val probe = DesktopAssets.TextureProbeResult(
+            imageCount = items.size,
+            textCount = 0,
+            items = items,
+            totalRawBytes = raw,
+            maxSingleBytes = 1100L * 1100L * 4L,
+            maxWidth = 1100,
+            maxHeight = 1100
+        )
+        val assessment = DesktopAssets.assessTextureMemory(
+            probe = probe,
+            gpuMem = GlDevice.GpuMemorySnapshot(
+                maxTextureSize = 16384,
+                dedicatedVramBytes = 4L * 1024L * 1024L * 1024L,
+                availableVramBytes = 4L * 1024L * 1024L * 1024L
+            ),
+            freeHeapBytes = 3L * 1024L * 1024L * 1024L,
+            freeSystemRamBytes = 8L * 1024L * 1024L * 1024L
+        )
+        assertTrue(assessment.needsCompressionPrompt)
+        assertTrue(
+            assessment.targetMaxEdge <= 256,
+            "Expected targetMaxEdge <= 256 for 2,800-image chart, got ${assessment.targetMaxEdge}"
+        )
+        assertTrue(
+            assessment.compressedVramBytes < 900L * 1024L * 1024L,
+            "Expected compressed VRAM < 900 MB, got ${assessment.compressedVramBytes / (1024 * 1024)} MB"
+        )
+    }
+
+    @Test
+    fun textureStreamSessionDeduplicatesAndUploadsDirectlyOffHeap() {
+        class StubTex(override val width: Int, override val height: Int) : GfxTexture
+        var directUploads = 0
+        var heapUploads = 0
+        class DirectStubDev : GfxDevice, DesktopNativeTextureDevice {
+            override val backend = GfxBackendType.OPENGL
+            override val backendInfo = "direct-stub"
+            override val stats = GfxStats()
+            override fun createBuffer(desc: GfxBufferDesc, floatData: FloatArray?, intData: IntArray?) =
+                object : GfxBuffer { override val sizeBytes = desc.sizeBytes }
+            override fun updateBuffer(buffer: GfxBuffer, floatData: FloatArray, count: Int) {}
+            override fun updateIndexBuffer(buffer: GfxBuffer, intData: IntArray, count: Int) {}
+            override fun createTexture(desc: GfxTextureDesc, rgbaPixels: ByteArray): GfxTexture {
+                heapUploads++
+                return StubTex(desc.width, desc.height)
+            }
+            override fun createTextureDirect(desc: GfxTextureDesc, rgbaBuffer: ByteBuffer): GfxTexture {
+                directUploads++
+                return StubTex(desc.width, desc.height)
+            }
+            override fun createPipeline(desc: GfxPipelineDesc) =
+                object : GfxPipeline { override val desc = desc }
+            override fun beginFrame(viewport: GfxViewport, clear: GfxClearColor) {}
+            override fun endFrame() {}
+            override fun setCamera(viewProjection: FloatArray) {}
+            override fun bindPipeline(pipeline: GfxPipeline) {}
+            override fun bindVertexBuffer(buffer: GfxBuffer) {}
+            override fun bindIndexBuffer(buffer: GfxBuffer) {}
+            override fun bindInstanceBuffer(buffer: GfxBuffer) {}
+            override fun setUniform1f(name: String, value: Float) {}
+            override fun setUniform2f(name: String, x: Float, y: Float) {}
+            override fun setUniform3f(name: String, x: Float, y: Float, z: Float) {}
+            override fun setUniform4f(name: String, x: Float, y: Float, z: Float, w: Float) {}
+            override fun setUniformMat4(name: String, value: FloatArray) {}
+            override fun setUniformTexture(name: String, texture: GfxTexture, unit: Int) {}
+            override fun drawIndexed(indexCount: Int, instanceCount: Int) {}
+            override fun dispose() {}
+        }
+
+        val tempDir = Files.createTempDirectory("adoktl-stream-test").toFile()
+        try {
+            val img = BufferedImage(128, 128, BufferedImage.TYPE_INT_ARGB)
+            val g = img.createGraphics()
+            g.color = Color(120, 200, 255, 255)
+            g.fillRect(0, 0, 128, 128)
+            g.dispose()
+            val fileA = File(tempDir, "a.png")
+            val fileB = File(tempDir, "b_copy.png")
+            ImageIO.write(img, "png", fileA)
+            fileA.copyTo(fileB, overwrite = true)
+
+            val stream = DesktopAssets.TextureStreamSession(
+                baseAssets = SceneAssets(),
+                baseDir = tempDir.absolutePath,
+                imagePaths = listOf("a.png", "b_copy.png", "a.png"),
+                texts = emptyList(),
+                maxTextureEdge = 64
+            )
+            assertEquals(1, stream.uniqueImageCount)
+            assertEquals(2, stream.duplicateImageCount)
+            stream.start()
+            val dev = DirectStubDev()
+            var merged: SceneAssets? = null
+            val deadline = System.currentTimeMillis() + 5000
+            while (merged == null && System.currentTimeMillis() < deadline) {
+                merged = stream.uploadStep(dev, maxNanos = 50_000_000L)
+                if (merged == null) Thread.sleep(5)
+            }
+            assertNotNull(merged)
+            assertEquals(1, directUploads, "Expected exactly 1 direct off-heap upload for deduplicated images")
+            assertEquals(0, heapUploads, "Expected zero heap ByteArray uploads")
+            assertEquals(3, merged.decorationTextures.size)
+            assertSame(merged.decorationTextures[0], merged.decorationTextures[1])
+            assertSame(merged.decorationTextures[0], merged.decorationTextures[2])
+            assertEquals(64, merged.decorationTextures[0]!!.width)
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }

@@ -32,4 +32,12 @@
     <string name="close">关闭</string>
     <string name="dismiss">关闭</string>
     <string name="unknown_error">未知错误</string>
+    <string name="folder_access_title">需要授权谱面目录</string>
+    <string name="folder_access_message">当前谱面引用了同目录下的音频或贴图资源。受 Android 安全限制，单个文件无法直接读取同目录资源。\n\n请选择一次该谱面所在文件夹（若在设置中开启“所有文件访问权限”，后续加载谱面无需再逐次授权）。</string>
+    <string name="folder_access_grant">授权文件夹</string>
+    <string name="folder_access_chart_only">仅加载谱面</string>
+    <string name="keepalive_channel_name">谱面加载与播放</string>
+    <string name="keepalive_channel_desc">在加载大型谱面或播放音频时保持后台运行</string>
+    <string name="keepalive_running_bg">正在后台运行</string>
+    <string name="keepalive_loading_bg">正在后台加载谱面…</string>
 </resources>

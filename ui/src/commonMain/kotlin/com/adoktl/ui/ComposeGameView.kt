@@ -108,11 +108,12 @@ fun ComposeGameView(
                     JudgmentType.MISS -> Color(1f, 0.2f, 0.2f)
                     else -> Color.Transparent
                 }
+                val strings = LocalStrings.current
                 Text(
                     text = when (frameData.judgment) {
-                        JudgmentType.PERFECT -> "PERFECT"
-                        JudgmentType.GOOD -> "GOOD"
-                        JudgmentType.MISS -> "MISS"
+                        JudgmentType.PERFECT -> strings.judgePerfect
+                        JudgmentType.GOOD -> strings.judgeEarly
+                        JudgmentType.MISS -> strings.judgeMissed
                         else -> ""
                     },
                     color = jColor,

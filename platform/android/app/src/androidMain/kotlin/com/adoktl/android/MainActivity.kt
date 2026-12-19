@@ -47,10 +47,11 @@ import com.adoktl.ui.FilePickResult
 import com.adoktl.ui.LevelEntry
 import com.adoktl.ui.ZipArchiveSelection
 import com.adoktl.ui.i18n.AndroidI18nBridge
+import com.adoktl.ui.i18n.LocalStrings
+import com.adoktl.ui.i18n.resolveStrings
 import com.adoktl.ui.platform.PlatformPermissions
 import com.adoktl.ui.theme.ADOKTLTheme
 import com.adoktl.util.DebugLog
-import java.util.Locale
 
 private data class PendingFolderPermissionRequest(
     val resolution: AndroidSafResolver.OpenDocResolution.NeedsFolderPermission,
@@ -356,7 +357,7 @@ class MainActivity : ComponentActivity() {
                     } catch (t: Throwable) {
                         DebugLog.log("Android file open error: ${t.message}")
                         runOnUiThread {
-                            onError?.invoke(t.message ?: "Failed to open selected file")
+                            onError?.invoke(t.message ?: "FAILED_OPEN_FILE")
                         }
                     }
                 }, "ADOKTL-AndroidOpenFile").apply {
@@ -431,8 +432,17 @@ class MainActivity : ComponentActivity() {
 
             val folderReq = pendingFolderPrompt
             if (folderReq != null) {
-                val isZh = Locale.getDefault().language.startsWith("zh", ignoreCase = true)
-                ADOKTLTheme(darkTheme = true) {
+                val appCfg = remember { SettingsStore.load() }
+                val resState = ResourcePackManager.state.value
+                val s = remember(appCfg.language, resState) {
+                    resolveStrings(appCfg.language, resState.availableLanguages)
+                }
+                ADOKTLTheme(
+                    colorMode = appCfg.colorMode,
+                    dynamicColor = appCfg.dynamicColor,
+                    themePreset = appCfg.themePreset,
+                    amoledDark = appCfg.amoledDark
+                ) {
                     AlertDialog(
                         onDismissRequest = {
                             val req = pendingFolderPrompt
@@ -447,16 +457,10 @@ class MainActivity : ComponentActivity() {
                             )
                         },
                         title = {
-                            Text(if (isZh) "需要授权谱面目录" else "Folder Access Needed")
+                            Text(s.folderAccessTitle)
                         },
                         text = {
-                            Text(
-                                if (isZh) {
-                                    "当前谱面引用了同目录下的音频或贴图资源。受 Android 安全限制，单个文件无法直接读取同目录资源。\n\n请选择一次该谱面所在文件夹（若在设置中开启“所有文件访问权限”，后续加载谱面无需再逐次授权）。"
-                                } else {
-                                    "This chart references companion audio or image files. Under Android Scoped Storage, opening a single document does not grant sibling file access.\n\nGrant folder access once (or enable All Files Access in Settings to skip folder prompts)."
-                                }
-                            )
+                            Text(s.folderAccessMessage)
                         },
                         confirmButton = {
                             Button(onClick = {
@@ -466,7 +470,7 @@ class MainActivity : ComponentActivity() {
                                     treePermissionLauncher.launch(null)
                                 }
                             }) {
-                                Text(if (isZh) "授权文件夹" else "Grant Folder")
+                                Text(s.folderAccessGrant)
                             }
                         },
                         dismissButton = {
@@ -482,7 +486,7 @@ class MainActivity : ComponentActivity() {
                                     )
                                 )
                             }) {
-                                Text(if (isZh) "仅加载谱面" else "Chart Only")
+                                Text(s.folderAccessChartOnly)
                             }
                         }
                     )
@@ -554,6 +558,7 @@ fun AndroidFolderPickerButton(onResult: (FilePickResult) -> Unit) {
         }
     }
 
+    val strings = LocalStrings.current
     Button(
         onClick = {
             isPicking = true
@@ -562,7 +567,7 @@ fun AndroidFolderPickerButton(onResult: (FilePickResult) -> Unit) {
         enabled = !isPicking,
         modifier = Modifier.width(220.dp).height(48.dp)
     ) {
-        Text(if (isPicking) "Opening..." else "Browse Folder", fontSize = 16.sp)
+        Text(if (isPicking) strings.opening else strings.browseFolder, fontSize = 16.sp)
     }
 }
 
