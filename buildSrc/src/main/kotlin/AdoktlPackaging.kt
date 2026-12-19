@@ -20,12 +20,12 @@ object AdoktlPackaging {
     private val TAG_REGEX = Regex("""^v?(\d+\.\d+\.\d+)(?:-(alpha|beta|rc)[._-]?(\d*))?.*$""", RegexOption.IGNORE_CASE)
 
     fun parseVersion(rawInput: String?, variantInput: String?): ParsedVersionInfo {
-        val cleaned = (rawInput ?: "").trim().removePrefix("v").removePrefix("V").ifEmpty { "0.1.1" }
+        val cleaned = (rawInput ?: "").trim().removePrefix("v").removePrefix("V").ifEmpty { "0.0.0" }
         val variant = if (variantInput.equals("base", ignoreCase = true)) "base" else "full"
         val match = TAG_REGEX.matchEntire(cleaned)
         if (match == null) {
             return ParsedVersionInfo(
-                coreVersion = "0.1.1",
+                coreVersion = "0.0.0",
                 channel = "STABLE",
                 preNumber = null,
                 displayVersion = cleaned,
