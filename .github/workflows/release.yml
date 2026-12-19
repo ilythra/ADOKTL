@@ -460,7 +460,11 @@ jobs:
       - name: Build Windows base & full packages
         shell: pwsh
         run: |
-          $rawTag = ("${{ inputs.release_version || github.ref_name }}").TrimStart('v')
+          $rawTag = "${{ inputs.release_version || github.ref_name }}"
+          if ([string]::IsNullOrWhiteSpace($rawTag) -or $rawTag -eq 'main') {
+            $rawTag = (Select-String -Path gradle.properties -Pattern '^adoktl\.version=(.+)$' | Select-Object -First 1).Matches[0].Groups[1].Value.Trim()
+          }
+          $rawTag = $rawTag.TrimStart('v')
           New-Item -ItemType Directory -Force -Path release-out | Out-Null
 
           foreach ($variant in @('base', 'full')) {
@@ -587,36 +591,48 @@ jobs:
           )"
           echo "raw_tag=$CLEAN_TAG" >> "$GITHUB_OUTPUT"
           echo "display_ver=$DISPLAY_VER" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## ADOKTL ${DISPLAY_VER}"
+            echo ""
+            if [ -s ".github/workflows/changelog.md" ]; then
+              cat ".github/workflows/changelog.md"
+              echo ""
+            fi
+            cat <<EOF
+          ---
+
+          ### Resource File (Required for \`-base\` builds, optional override for \`-full\`)
+          - **Standalone Resource File**: \`adoktl-resources-${CLEAN_TAG}.adoktl.xz\`
+
+          ### Android
+          - **Android Split XAPK (Single base + ABI + Language + Asset Pack)**: \`adoktl-android-${CLEAN_TAG}.xapk\`
+          - **Android Universal Full APK**: \`adoktl-android-universal-full.apk\`
+          - **Android Universal Base APK**: \`adoktl-android-universal-base.apk\`
+
+          ### JVM & One-Click Scripts
+          - **Per-Platform JARs**: \`adoktl-jvm-{windows-x64,linux-x64,macos-x64,macos-arm64}-{full,base}.jar\`
+          - **Windows One-Click Script (Self-Contained JAR)**: \`adoktl-jvm-windows-x64-full.ps1\` / \`adoktl-jvm-windows-x64-base.ps1\`
+          - **Linux/macOS One-Click Script (Full Only)**: \`adoktl-jvm-{linux-x64,macos-x64,macos-arm64}-full.sh\`
+
+          ### Windows & Linux Installers
+          - **Windows x64**: \`adoktl-windows-x64-full.msi\`, \`adoktl-windows-x64-full.zip\`, \`adoktl-windows-x64-base.msi\`, \`adoktl-windows-x64-base.zip\`
+          - **Linux amd64 / x64**: \`adoktl-linux-amd64-full.deb\`, \`adoktl-linux-x64-full.tar.gz\`, \`adoktl-linux-amd64-base.deb\`, \`adoktl-linux-x64-base.tar.gz\`
+
+          ### macOS Installer
+          - **macOS arm64 (.dmg)**: \`adoktl-macos-arm64-full.dmg\`, \`adoktl-macos-arm64-base.dmg\`
+          EOF
+          } > release-body.md
+
           ls -lh release-artifacts/
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: ADOKTL ${{ steps.meta.outputs.display_ver }}
+          name: ${{ steps.meta.outputs.display_ver }}
           tag_name: ${{ github.ref_name }}
-          body: |
-            ## ADOKTL ${{ steps.meta.outputs.display_ver }}
-
-            ### Resource File (Required for `-base` builds, optional override for `-full`)
-            - **Standalone Resource File**: `adoktl-resources-${{ steps.meta.outputs.raw_tag }}.adoktl.xz`
-
-            ### Android
-            - **Android Split XAPK (Single base + ABI + Language + Asset Pack)**: `adoktl-android-${{ steps.meta.outputs.raw_tag }}.xapk`
-            - **Android Universal Full APK**: `adoktl-android-universal-full.apk`
-            - **Android Universal Base APK**: `adoktl-android-universal-base.apk`
-
-            ### JVM & One-Click Scripts
-            - **Per-Platform JARs**: `adoktl-jvm-{windows-x64,linux-x64,macos-x64,macos-arm64}-{full,base}.jar`
-            - **Windows One-Click Script (Self-Contained JAR)**: `adoktl-jvm-windows-x64-full.ps1` / `adoktl-jvm-windows-x64-base.ps1`
-            - **Linux/macOS One-Click Script (Full Only)**: `adoktl-jvm-{linux-x64,macos-x64,macos-arm64}-full.sh`
-
-            ### Windows & Linux Installers
-            - **Windows x64**: `adoktl-windows-x64-full.msi`, `adoktl-windows-x64-full.zip`, `adoktl-windows-x64-base.msi`, `adoktl-windows-x64-base.zip`
-            - **Linux amd64 / x64**: `adoktl-linux-amd64-full.deb`, `adoktl-linux-x64-full.tar.gz`, `adoktl-linux-amd64-base.deb`, `adoktl-linux-x64-base.tar.gz`
-
-            ### macOS Installer
-            - **macOS arm64 (.dmg)**: `adoktl-macos-arm64-full.dmg`, `adoktl-macos-arm64-base.dmg`
-          generate_release_notes: true
+          body_path: release-body.md
+          generate_release_notes: false
           draft: false
           prerelease: ${{ steps.meta.outputs.prerelease }}
           files: release-artifacts/*
