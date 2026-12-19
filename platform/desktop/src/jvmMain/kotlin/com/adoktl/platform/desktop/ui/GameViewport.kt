@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import com.adoktl.ui.icons.Icons
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +28,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +52,7 @@ import com.adoktl.ui.LevelLoadingDialog
 import com.adoktl.ui.TexturePromptChoice
 import com.adoktl.ui.TimelinePanel
 import com.adoktl.ui.fitStageToAspect
+import com.adoktl.ui.i18n.LocalStrings
 import com.adoktl.ui.landscapeScreenAspect
 import java.awt.BorderLayout
 import java.awt.Toolkit
@@ -67,10 +71,14 @@ fun GameViewport(
     onToggleFullscreen: () -> Unit = {},
     onBack: () -> Unit = {}
 ) {
+    val strings = LocalStrings.current
     val loadState by session.loadState.collectAsState()
     val isLoadingVisible = loadState.visible
     val isReady by session.isReady.collectAsState()
     val hudState by session.hudState.collectAsState()
+    val activeBackend by session.activeBackend.collectAsState()
+    val fallbackNotice by session.fallbackNotice.collectAsState()
+    val hasFallbackDialog = fallbackNotice != null
     val viewportFocusRequester = remember { FocusRequester() }
     val panelHolder = remember { arrayOfNulls<JPanel>(1) }
 
@@ -108,9 +116,9 @@ fun GameViewport(
     LaunchedEffect(appSettings) {
         session.appSettings = appSettings
     }
-    LaunchedEffect(overlayBlocking) {
-        session.setViewportVisible(!overlayBlocking)
-        if (!overlayBlocking && isReady) {
+    LaunchedEffect(overlayBlocking, hasFallbackDialog) {
+        session.setViewportVisible(!overlayBlocking && !hasFallbackDialog)
+        if (!overlayBlocking && !hasFallbackDialog && isReady) {
             try { viewportFocusRequester.requestFocus() } catch (_: Exception) {}
             session.focusViewport()
         }
@@ -183,9 +191,10 @@ fun GameViewport(
                 .background(Color.Black),
             contentAlignment = Alignment.Center
         ) {
-            val showCanvasFull = isReady && !isLoadingVisible && !overlayBlocking
+            val showCanvasFull = isReady && !isLoadingVisible && !overlayBlocking && !hasFallbackDialog
+            val hideCanvasCompletely = overlayBlocking || hasFallbackDialog
             val canvasModifier = when {
-                overlayBlocking -> Modifier.size(0.dp)
+                hideCanvasCompletely -> Modifier.size(0.dp)
                 !showCanvasFull -> Modifier.size(1.dp).align(Alignment.BottomEnd)
                 isFullscreen -> Modifier.fillMaxSize()
                 else -> {
@@ -193,44 +202,46 @@ fun GameViewport(
                     Modifier.size(stageW.dp, stageH.dp)
                 }
             }
-            SwingPanel(
-                factory = {
-                    JPanel(BorderLayout()).apply {
-                        panelHolder[0] = this
-                        background = java.awt.Color.BLACK
-                        val canvas = session.createCanvas()
-                        add(canvas, BorderLayout.CENTER)
-                        val vis = !overlayBlocking
-                        isVisible = vis
-                        canvas.isVisible = vis
-                        canvas.isFocusable = showCanvasFull
-                        if (isReady) session.startRenderLoop()
-                    }
-                },
-                update = { panel ->
-                    panelHolder[0] = panel
-                    val vis = !overlayBlocking
-                    val changedToHidden = !vis && panel.isVisible
-                    if (panel.isVisible != vis) panel.isVisible = vis
-                    if (panel.componentCount > 0) {
-                        val c = panel.getComponent(0)
-                        if (c.isVisible != vis) c.isVisible = vis
-                        if (c.isFocusable != showCanvasFull) c.isFocusable = showCanvasFull
-                        if (c.width != panel.width || c.height != panel.height) {
-                            panel.revalidate()
-                            panel.doLayout()
+            key(session, activeBackend) {
+                SwingPanel(
+                    factory = {
+                        JPanel(BorderLayout()).apply {
+                            panelHolder[0] = this
+                            background = java.awt.Color.BLACK
+                            val canvas = session.createCanvas()
+                            add(canvas, BorderLayout.CENTER)
+                            val vis = !hideCanvasCompletely
+                            isVisible = vis
+                            canvas.isVisible = vis
+                            canvas.isFocusable = showCanvasFull
+                            session.startRenderLoop()
                         }
-                    }
-                    if (changedToHidden) {
-                        SwingUtilities.invokeLater {
-                            panel.parent?.repaint()
-                            SwingUtilities.getWindowAncestor(panel)?.repaint()
+                    },
+                    update = { panel ->
+                        panelHolder[0] = panel
+                        val vis = !hideCanvasCompletely
+                        val changedToHidden = !vis && panel.isVisible
+                        if (panel.isVisible != vis) panel.isVisible = vis
+                        if (panel.componentCount > 0) {
+                            val c = panel.getComponent(0)
+                            if (c.isVisible != vis) c.isVisible = vis
+                            if (c.isFocusable != showCanvasFull) c.isFocusable = showCanvasFull
+                            if (c.width != panel.width || c.height != panel.height) {
+                                panel.revalidate()
+                                panel.doLayout()
+                            }
                         }
-                    }
-                    if (isReady) session.startRenderLoop()
-                },
-                modifier = canvasModifier
-            )
+                        if (changedToHidden) {
+                            SwingUtilities.invokeLater {
+                                panel.parent?.repaint()
+                                SwingUtilities.getWindowAncestor(panel)?.repaint()
+                            }
+                        }
+                        session.startRenderLoop()
+                    },
+                    modifier = canvasModifier
+                )
+            }
             if (isLoadingVisible) {
                 LevelLoadingDialog(
                     state = loadState,
@@ -241,6 +252,39 @@ fun GameViewport(
                             onBack()
                         } else {
                             session.respondToTexturePrompt(choice)
+                        }
+                    }
+                )
+            }
+            fallbackNotice?.let { notice ->
+                val fromName = strings.backendDisplayName(notice.fromBackend)
+                val toName = strings.backendDisplayName(notice.toBackend)
+                val reasonText = if (notice.reason == "UNSUPPORTED") {
+                    strings.backendUnsupportedReason
+                } else {
+                    notice.reason
+                }
+                AlertDialog(
+                    onDismissRequest = { session.dismissFallbackNotice() },
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary
+                        )
+                    },
+                    title = { Text(strings.backendFallbackTitle) },
+                    text = {
+                        Text(
+                            text = strings.backendFallbackMessage(fromName, reasonText, toName),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    confirmButton = {
+                        Button(onClick = { session.dismissFallbackNotice() }) {
+                            Text(strings.confirm)
                         }
                     }
                 )

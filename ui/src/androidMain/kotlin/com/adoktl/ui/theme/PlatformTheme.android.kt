@@ -82,6 +82,8 @@ actual fun supportsDynamicColor(): Boolean = Build.VERSION.SDK_INT >= Build.VERS
 
 actual fun supportsDirectX(): Boolean = false
 
+actual fun supportsVulkan(): Boolean = false
+
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()

@@ -19,6 +19,9 @@ import com.adoktl.render.scene.HudOverlayLine
 import com.adoktl.render.scene.HudOverlayState
 import com.adoktl.render.scene.SceneRenderer
 import com.adoktl.settings.AppSettings
+import com.adoktl.resources.ResourcePackManager
+import com.adoktl.settings.SettingsStore
+import com.adoktl.ui.i18n.resolveStrings
 import com.adoktl.ui.LevelLoadState
 import com.adoktl.ui.SessionHudState
 import com.adoktl.ui.TextureCompressionPrompt
@@ -255,10 +258,14 @@ class AndroidLevelSession(
             val displayTitle = directSourceFile?.name
                 ?: sourceUri?.let { AndroidLevelArchive.queryDisplayName(appContext, it) }
                 ?: "Chart"
+            val strings = resolveStrings(
+                SettingsStore.load().language,
+                ResourcePackManager.state.value.availableLanguages
+            )
             AdoktlKeepAliveService.startOrUpdate(
                 context = appContext,
                 title = displayTitle,
-                text = "Loading chart in background...",
+                text = strings.keepaliveLoadingBg,
                 isPlayback = false
             )
 
@@ -663,7 +670,7 @@ class AndroidLevelSession(
             AdoktlKeepAliveService.startOrUpdate(
                 context = appContext,
                 title = displayTitle,
-                text = "Ready",
+                text = strings.stageReady,
                 isPlayback = true
             )
             _loadState.value = LevelLoadState(
@@ -683,7 +690,7 @@ class AndroidLevelSession(
                     progress = 0f,
                     stage = "Failed to load level",
                     error = if (t is OutOfMemoryError) {
-                        "Out of memory while loading textures (${t.message ?: "OOM"})"
+                        "OOM_TEXTURES:${t.message ?: "OOM"}"
                     } else {
                         t.message ?: t::class.simpleName ?: "Unknown error"
                     }

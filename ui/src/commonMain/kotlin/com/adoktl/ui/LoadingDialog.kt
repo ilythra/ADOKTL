@@ -207,7 +207,7 @@ fun LevelLoadingDialog(
 
                         if (hasError) {
                             Text(
-                                text = state.error ?: strings.unknownError,
+                                text = state.error?.let { strings.localizeErrorMessage(it) } ?: strings.unknownError,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.error
                             )

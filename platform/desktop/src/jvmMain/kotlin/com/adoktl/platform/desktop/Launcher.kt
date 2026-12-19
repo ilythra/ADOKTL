@@ -26,6 +26,8 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import com.adoktl.platform.desktop.gfx.D3D11Device
+import com.adoktl.platform.desktop.gfx.VulkanDevice
 import com.adoktl.platform.desktop.session.DesktopLevelArchive
 import com.adoktl.platform.desktop.session.LevelSession
 import com.adoktl.platform.desktop.ui.BorderlessFullscreenController
@@ -35,6 +37,8 @@ import com.adoktl.resources.ResourcePackManager
 import com.adoktl.ui.ADOKTLApp
 import com.adoktl.ui.FilePickResult
 import com.adoktl.ui.ZipArchiveSelection
+import com.adoktl.ui.i18n.LocalStrings
+import com.adoktl.ui.theme.PlatformRendererCaps
 import com.adoktl.util.DebugLog
 import java.awt.Frame
 import java.io.File
@@ -42,6 +46,10 @@ import javax.swing.SwingUtilities
 
 fun main() = application {
     ResourcePackManager.initializeIfNeeded()
+    PlatformRendererCaps.configure(
+        directX = D3D11Device.isSupportedOnCurrentHost(),
+        vulkan = VulkanDevice.isSupportedOnCurrentHost()
+    )
     val autoLevel = System.getenv("ADOKTL_LEVEL")?.let { File(it) }?.takeIf { it.isFile }
     val envTopmost = System.getenv("ADOKTL_TOPMOST") == "1"
     val windowState = rememberWindowState(size = DpSize(440.dp, 860.dp))
@@ -53,6 +61,22 @@ fun main() = application {
     lateinit var exitFullscreenRef: () -> Unit
     val fullscreenController = remember {
         BorderlessFullscreenController(onExitClicked = { exitFullscreenRef() })
+    }
+    LaunchedEffect(Unit) {
+        val s = com.adoktl.ui.i18n.resolveStrings(
+            com.adoktl.settings.SettingsStore.load().language,
+            ResourcePackManager.state.value.availableLanguages
+        )
+        NativeFilePicker.labels = NativeFilePicker.PickerLabels(
+            selectLevelTitle = s.filePickerSelectLevelTitle,
+            filterAll = s.filePickerFilterAll,
+            filterAdofai = s.filePickerFilterAdofai,
+            filterZip = s.filePickerFilterZip,
+            filterIlytx = s.filePickerFilterIlytx,
+            selectResourceTitle = s.resourceFilePickerTitle,
+            filterResource = s.filePickerFilterResource
+        )
+        fullscreenController.exitTooltip = s.exitFullscreen
     }
 
     fun applyBorderlessFullscreen(enter: Boolean) {
@@ -199,7 +223,7 @@ fun main() = application {
                                     } catch (t: Throwable) {
                                         DebugLog.log("Failed to inspect ZIP ${file.name}: ${t.message}")
                                         SwingUtilities.invokeLater {
-                                            onError(t.message ?: "Failed to read ZIP archive")
+                                            onError(t.message ?: "FAILED_READ_ZIP")
                                         }
                                     }
                                 }, "ADOKTL-InspectZip").apply {
@@ -238,6 +262,19 @@ fun main() = application {
                 NativeFilePicker.pickResourcePackFile(onSelected = { f -> onSelected(f.absolutePath) })
             },
             gameViewFactory = { levelJson, baseDir, filePath, archiveEntry, controls ->
+                val strings = LocalStrings.current
+                LaunchedEffect(strings) {
+                    NativeFilePicker.labels = NativeFilePicker.PickerLabels(
+                        selectLevelTitle = strings.filePickerSelectLevelTitle,
+                        filterAll = strings.filePickerFilterAll,
+                        filterAdofai = strings.filePickerFilterAdofai,
+                        filterZip = strings.filePickerFilterZip,
+                        filterIlytx = strings.filePickerFilterIlytx,
+                        selectResourceTitle = strings.resourceFilePickerTitle,
+                        filterResource = strings.filePickerFilterResource
+                    )
+                    fullscreenController.exitTooltip = strings.exitFullscreen
+                }
                 val session = remember(levelJson, baseDir, filePath, archiveEntry) {
                     LevelSession(
                         levelJson = levelJson,
@@ -290,6 +327,7 @@ fun main() = application {
 
 @Composable
 fun DesktopFilePickerButton(onResult: (FilePickResult) -> Unit) {
+    val strings = LocalStrings.current
     Button(
         onClick = {
             NativeFilePicker.pickAdofaiFile(
@@ -316,6 +354,6 @@ fun DesktopFilePickerButton(onResult: (FilePickResult) -> Unit) {
         },
         modifier = Modifier.width(220.dp).height(48.dp)
     ) {
-        Text("Select .adofai File", fontSize = 16.sp)
+        Text(strings.selectAdofaiFile, fontSize = 16.sp)
     }
 }

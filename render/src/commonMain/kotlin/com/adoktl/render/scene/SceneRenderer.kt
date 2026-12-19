@@ -90,6 +90,8 @@ class SceneRenderer(private val device: GfxDevice) {
     private val decoMat = FloatArray(16)
     private val maskInvScratch = Array(4) { FloatArray(16) }
     private val matchedMasksScratch = ArrayList<MaskMatch>(4)
+    private val visibleMasksScratch = ArrayList<VisibleMask>(8)
+    private val globalMasksScratch = ArrayList<VisibleMask>(8)
 
     var assets: SceneAssets = SceneAssets()
         private set
@@ -268,6 +270,7 @@ class SceneRenderer(private val device: GfxDevice) {
 
     fun render(snapshot: FrameSnapshot) {
         updateCamera(snapshot)
+        prepareVisibleMasks(snapshot)
         val screen = snapshot.screen
         val hasActiveFgPostFx = hasActiveForegroundPostFx(snapshot)
         val hasBgFilters = snapshot.backgroundFilters.isNotEmpty()
@@ -750,11 +753,47 @@ class SceneRenderer(private val device: GfxDevice) {
         }
     }
 
+    private fun prepareVisibleMasks(snapshot: FrameSnapshot) {
+        visibleMasksScratch.clear()
+        val masks = snapshot.decorationMasks
+        if (masks.isEmpty()) return
+        globalMasksScratch.clear()
+        val pxPerUnit = 1000.0 / max(0.001, snapshot.camera.baseFrustumSize)
+        for (m in masks) {
+            val mtex = decorationTextureOf(m) ?: continue
+            val (mw, mh) = decorationWorldSize(m, mtex, pxPerUnit)
+            if (abs(mw) < 1e-6 || abs(mh) < 1e-6) continue
+            // Unity SpriteMask remains active even when opacity is 0, so do not cull by alpha.
+            if (!isDecorationVisible(m.x, m.y, mw, mh)) continue
+            val lo = min(m.maskFront, m.maskBack)
+            val hi = max(m.maskFront, m.maskBack)
+            val vm = VisibleMask(
+                x = m.x,
+                y = m.y,
+                angleDeg = m.angleDeg,
+                w = mw,
+                h = mh,
+                halfDiag = hypot(mw, mh) * 0.5,
+                texture = mtex,
+                tileX = m.tileRepeatX,
+                tileY = m.tileRepeatY,
+                maskRange = m.maskRange,
+                maskLo = lo,
+                maskHi = hi
+            )
+            // Keep custom-range masks ahead of global masks so depth-targeted windows are never evicted.
+            if (m.maskRange) visibleMasksScratch.add(vm) else globalMasksScratch.add(vm)
+        }
+        if (globalMasksScratch.isNotEmpty()) {
+            visibleMasksScratch.addAll(globalMasksScratch)
+            globalMasksScratch.clear()
+        }
+    }
+
     /** Returns -1f if VisibleInsideMask has no matching masks (item must be skipped). */
     private fun resolveDecorationMasks(
         item: DecorationRenderItem,
-        masks: List<DecorationRenderItem>,
-        pxPerUnit: Double
+        itemHalfDiag: Double = 0.0
     ): Float {
         matchedMasksScratch.clear()
         val maskMode = when (item.masking) {
@@ -762,15 +801,18 @@ class SceneRenderer(private val device: GfxDevice) {
             DecorationMasking.VisibleOutsideMask -> 2f
             else -> 0f
         }
-        if (maskMode > 0.5f && masks.isNotEmpty()) {
-            for (m in masks) {
-                if (m.maskRange && (item.depth < m.maskFront || item.depth > m.maskBack)) continue
-                val mtex = decorationTextureOf(m) ?: continue
-                val (mw, mh) = decorationWorldSize(m, mtex, pxPerUnit)
-                if (abs(mw) < 1e-6 || abs(mh) < 1e-6) continue
+        if (maskMode > 0.5f && visibleMasksScratch.isNotEmpty()) {
+            for (vm in visibleMasksScratch) {
+                if (vm.maskRange && (item.depth < vm.maskLo || item.depth > vm.maskHi)) continue
+                if (itemHalfDiag > 0.0) {
+                    val dx = vm.x - item.x
+                    val dy = vm.y - item.y
+                    val maxDist = itemHalfDiag + vm.halfDiag + 0.01
+                    if (dx * dx + dy * dy > maxDist * maxDist) continue
+                }
                 val idx = matchedMasksScratch.size
-                invert2dTrs(m.x, m.y, m.angleDeg, mw, mh, maskInvScratch[idx])
-                matchedMasksScratch.add(MaskMatch(mtex, m.tileRepeatX, m.tileRepeatY))
+                invert2dTrs(vm.x, vm.y, vm.angleDeg, vm.w, vm.h, maskInvScratch[idx])
+                matchedMasksScratch.add(MaskMatch(vm.texture, vm.tileX, vm.tileY))
                 if (matchedMasksScratch.size == 4) break
             }
         }
@@ -847,7 +889,10 @@ class SceneRenderer(private val device: GfxDevice) {
                 val hasTile = item.a > 0.001f
                 val hasGlow = glowA > 0.002f
                 if (!hasTile && !hasGlow) continue
-                val floorMaskMode = resolveDecorationMasks(item, masks, pxPerUnit)
+                val floorMaskMode = resolveDecorationMasks(
+                    item,
+                    itemHalfDiag = hypot(abs(item.scaleX), abs(item.scaleY)) * 0.85
+                )
                 if (floorMaskMode < 0f) continue
                 if (hasTile) {
                     val qAngle = (fl.angle * 2.0).roundToInt()
@@ -908,7 +953,10 @@ class SceneRenderer(private val device: GfxDevice) {
             val (w, h) = decorationWorldSize(item, tex, pxPerUnit)
             if (abs(w) < 1e-6 || abs(h) < 1e-6) continue
             if (!isDecorationVisible(item.x, item.y, w, h)) continue
-            val maskMode = resolveDecorationMasks(item, masks, pxPerUnit)
+            val maskMode = resolveDecorationMasks(
+                item,
+                itemHalfDiag = hypot(w, h) * 0.5
+            )
             if (maskMode < 0f) continue
 
             val bmCode: Float
@@ -1107,7 +1155,10 @@ class SceneRenderer(private val device: GfxDevice) {
         val sx = (0.44 * item.scaleX).toFloat()
         val sy = (0.44 * item.scaleY).toFloat()
         if (abs(sx) < 1e-6f || abs(sy) < 1e-6f) return
-        val maskMode = resolveDecorationMasks(item, masks, pxPerUnit)
+        val maskMode = resolveDecorationMasks(
+            item,
+            itemHalfDiag = hypot(abs(sx), abs(sy)) * 1.5
+        )
         if (maskMode < 0f) return
 
         // Draw additive PlanetGlow underneath the planet body, matching ADOFAI / ADOUAC Decoration.shader.
@@ -2342,6 +2393,20 @@ class SceneRenderer(private val device: GfxDevice) {
 
     private data class EdgeDef(val strip: String, val tune: Float, val baseBorder: Boolean)
     private data class MaskMatch(val texture: GfxTexture, val tileX: Float, val tileY: Float)
+    private data class VisibleMask(
+        val x: Double,
+        val y: Double,
+        val angleDeg: Double,
+        val w: Double,
+        val h: Double,
+        val halfDiag: Double,
+        val texture: GfxTexture,
+        val tileX: Float,
+        val tileY: Float,
+        val maskRange: Boolean,
+        val maskLo: Int,
+        val maskHi: Int
+    )
 
     companion object {
         private val SYNCED_DECO_COMPARATOR = Comparator<DecorationRenderItem> { a, b ->

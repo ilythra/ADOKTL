@@ -48,5 +48,20 @@ actual fun SyncPlatformSystemBars(darkTheme: Boolean) {}
 
 actual fun supportsDynamicColor(): Boolean = false
 
-actual fun supportsDirectX(): Boolean =
-    System.getProperty("os.name", "").lowercase().contains("win")
+object PlatformRendererCaps {
+    @Volatile
+    var directXSupported: Boolean =
+        System.getProperty("os.name", "").lowercase().contains("win")
+
+    @Volatile
+    var vulkanSupported: Boolean = false
+
+    fun configure(directX: Boolean, vulkan: Boolean) {
+        directXSupported = directX
+        vulkanSupported = vulkan
+    }
+}
+
+actual fun supportsDirectX(): Boolean = PlatformRendererCaps.directXSupported
+
+actual fun supportsVulkan(): Boolean = PlatformRendererCaps.vulkanSupported

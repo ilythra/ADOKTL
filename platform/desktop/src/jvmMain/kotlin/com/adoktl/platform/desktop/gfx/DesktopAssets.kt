@@ -5,7 +5,9 @@ import com.adoktl.render.gfx.GfxTextureDesc
 import com.adoktl.render.gfx.GfxTextureFormat
 import com.adoktl.render.gfx.SceneAssets
 import com.adoktl.resources.ResourcePackManager
+import com.adoktl.util.DebugLog
 import org.lwjgl.stb.STBImage
+import org.lwjgl.stb.STBImageResize
 import org.lwjgl.system.MemoryStack
 import org.lwjgl.system.MemoryUtil
 import java.awt.Color
@@ -15,11 +17,18 @@ import java.awt.image.BufferedImage
 import java.awt.image.DataBufferInt
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.RandomAccessFile
 import java.lang.management.ManagementFactory
 import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.util.Base64
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.imageio.ImageIO
 import kotlin.math.max
 import kotlin.math.min
@@ -132,10 +141,52 @@ object DesktopAssets {
         val height: Int,
         val linearFilter: Boolean,
         val clampToEdge: Boolean,
-        val rgba: ByteArray,
+        val nativeRgba: ByteBuffer? = null,
+        private val heapRgba: ByteArray? = null,
         val logicalWidth: Int = width,
         val logicalHeight: Int = height
-    )
+    ) {
+        private val freed = AtomicBoolean(false)
+
+        constructor(
+            width: Int,
+            height: Int,
+            linearFilter: Boolean,
+            clampToEdge: Boolean,
+            rgba: ByteArray,
+            logicalWidth: Int = width,
+            logicalHeight: Int = height
+        ) : this(
+            width = width,
+            height = height,
+            linearFilter = linearFilter,
+            clampToEdge = clampToEdge,
+            nativeRgba = null,
+            heapRgba = rgba,
+            logicalWidth = logicalWidth,
+            logicalHeight = logicalHeight
+        )
+
+        val byteCount: Int
+            get() = heapRgba?.size ?: nativeRgba?.capacity() ?: 0
+
+        val rgba: ByteArray
+            get() {
+                heapRgba?.let { return it }
+                val nb = nativeRgba ?: return ByteArray(0)
+                val dup = nb.duplicate()
+                val out = ByteArray(dup.remaining())
+                dup.get(out)
+                return out
+            }
+
+        fun releaseNative() {
+            val nb = nativeRgba ?: return
+            if (freed.compareAndSet(false, true)) {
+                MemoryUtil.memFree(nb)
+            }
+        }
+    }
 
     data class TextureProbeItem(
         val width: Int,
@@ -263,13 +314,20 @@ object DesktopAssets {
         val largeHeuristic = probe.totalRawBytes > 384L * 1024L * 1024L || max(probe.maxWidth, probe.maxHeight) > 4096
         val needsPrompt = exceedsMaxTex || vramTight || ramTight || largeHeuristic
 
+        val targetVramBudget = if (gpuAvail != null) {
+            ((gpuAvail * 65L) / 100L - fboReserve).coerceAtLeast(64L * 1024L * 1024L)
+        } else {
+            min(1536L * 1024L * 1024L, (effectiveRam * 50L) / 100L).coerceAtLeast(128L * 1024L * 1024L)
+        }
+        val targetRamBudget = ((effectiveRam * 50L) / 100L).coerceAtLeast(64L * 1024L * 1024L)
+
         var targetEdge = min(2048, glMaxTex)
         var compressedBytes = estimateCompressedBytes(probe, targetEdge)
-        for (candidate in intArrayOf(1024, 512)) {
-            val capped = min(candidate, glMaxTex)
-            val stillOverVram = gpuAvail != null && (compressedBytes + fboReserve) > (gpuAvail * 70L) / 100L
-            val stillOverRam = compressedBytes > (effectiveRam * 50L) / 100L
+        for (candidate in intArrayOf(1536, 1024, 768, 512, 384, 256, 192, 128)) {
+            val stillOverVram = compressedBytes > targetVramBudget
+            val stillOverRam = compressedBytes > targetRamBudget
             if (!stillOverVram && !stillOverRam) break
+            val capped = min(candidate, glMaxTex)
             targetEdge = capped
             compressedBytes = estimateCompressedBytes(probe, targetEdge)
         }
@@ -316,6 +374,330 @@ object DesktopAssets {
         null
     }
 
+    internal data class DeduplicatedImages(
+        val slotToUnique: IntArray,
+        val uniqueFiles: List<File>
+    )
+
+    internal fun deduplicateImageFiles(
+        rootDir: File?,
+        imagePaths: List<String>,
+        dirCache: ConcurrentHashMap<File, Map<String, File>>
+    ): DeduplicatedImages {
+        val slotToUnique = IntArray(imagePaths.size) { -1 }
+        val uniqueFiles = ArrayList<File>()
+        val byCanonicalPath = HashMap<String, Int>(imagePaths.size)
+        val bySize = HashMap<Long, MutableList<Pair<Int, String>>>()
+        val fullHashCache = HashMap<Int, String>()
+
+        for (i in imagePaths.indices) {
+            val file = resolveAssetFile(rootDir, imagePaths[i], dirCache) ?: continue
+            val canon = try { file.canonicalPath } catch (_: Exception) { file.absolutePath }
+            val existingIdx = byCanonicalPath[canon]
+            if (existingIdx != null) {
+                slotToUnique[i] = existingIdx
+                continue
+            }
+            val len = file.length()
+            val sampleHash = if (len > 0L) fastFileSampleHash(file, len) else null
+            var matchedIdx = -1
+            if (sampleHash != null) {
+                val candidates = bySize[len]
+                if (candidates != null) {
+                    var myFullHash: String? = null
+                    for ((candIdx, candSample) in candidates) {
+                        if (candSample != sampleHash) continue
+                        if (myFullHash == null) {
+                            myFullHash = sha256File(file)
+                        }
+                        val candFull = fullHashCache.getOrPut(candIdx) {
+                            sha256File(uniqueFiles[candIdx]) ?: ""
+                        }
+                        if (myFullHash != null && candFull.isNotEmpty() && myFullHash == candFull) {
+                            matchedIdx = candIdx
+                            break
+                        }
+                    }
+                }
+            }
+            if (matchedIdx >= 0) {
+                slotToUnique[i] = matchedIdx
+                byCanonicalPath[canon] = matchedIdx
+            } else {
+                val newIdx = uniqueFiles.size
+                uniqueFiles.add(file)
+                slotToUnique[i] = newIdx
+                byCanonicalPath[canon] = newIdx
+                if (sampleHash != null) {
+                    bySize.getOrPut(len) { ArrayList(2) }.add(newIdx to sampleHash)
+                }
+            }
+        }
+        return DeduplicatedImages(slotToUnique, uniqueFiles)
+    }
+
+    private fun fastFileSampleHash(file: File, len: Long): String? = try {
+        val md = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(4096)
+        RandomAccessFile(file, "r").use { raf ->
+            val n0 = raf.read(buf)
+            if (n0 > 0) md.update(buf, 0, n0)
+            if (len > 8192L) {
+                raf.seek((len / 2L) - 2048L)
+                val nm = raf.read(buf)
+                if (nm > 0) md.update(buf, 0, nm)
+            }
+            if (len > 4096L) {
+                raf.seek(max(0L, len - 4096L))
+                val nl = raf.read(buf)
+                if (nl > 0) md.update(buf, 0, nl)
+            }
+        }
+        md.digest().joinToString("") { "%02x".format(it) }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun sha256File(file: File): String? = try {
+        val md = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(65536)
+        java.io.FileInputStream(file).use { fis ->
+            while (true) {
+                val n = fis.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        md.digest().joinToString("") { "%02x".format(it) }
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * Bounded off-heap streaming decoder that overlaps CPU decoding & SIMD resizing with
+     * GPU texture upload on the render thread. Caps in-flight native pixel memory to ~64 MB
+     * and deduplicates identical texture files so massive charts (2,500+ images) load without OOM.
+     */
+    class TextureStreamSession(
+        private val baseAssets: SceneAssets,
+        private val baseDir: String?,
+        private val imagePaths: List<String>,
+        private val texts: List<String>,
+        private val maxTextureEdge: Int = 0,
+        private val isCancelled: () -> Boolean = { false },
+        private val onDecodeProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
+    ) {
+        private class StreamedItem(
+            val isText: Boolean,
+            val uniqueIndex: Int,
+            val bitmap: DecodedBitmap,
+            val permits: Int
+        )
+
+        private val dirCache = ConcurrentHashMap<File, Map<String, File>>()
+        private val rootDir = baseDir?.takeIf { it.isNotBlank() }?.let { File(it) }
+        private val dedup: DeduplicatedImages = deduplicateImageFiles(rootDir, imagePaths, dirCache)
+        val uniqueImageCount: Int = dedup.uniqueFiles.size
+        val duplicateImageCount: Int = (imagePaths.size - uniqueImageCount).coerceAtLeast(0)
+        val totalUnique: Int = uniqueImageCount + texts.size
+        val totalSlots: Int = imagePaths.size + texts.size
+
+        private val uniqueTextures = arrayOfNulls<com.adoktl.render.gfx.GfxTexture>(uniqueImageCount)
+        private val textTextures = arrayOfNulls<com.adoktl.render.gfx.GfxTexture>(texts.size)
+        private val queue = ArrayBlockingQueue<StreamedItem>(24)
+        private val byteBudgetKb = Semaphore(MAX_INFLIGHT_KB)
+        private val nextTask = AtomicInteger(0)
+        private val decodedCount = AtomicInteger(0)
+        private val missingCount = AtomicInteger(0)
+        private val uploadedCount = AtomicInteger(0)
+        private val cancelled = AtomicBoolean(false)
+        private val started = AtomicBoolean(false)
+        private val finishedProducing = AtomicBoolean(false)
+        private val activeWorkers = AtomicInteger(0)
+        private val workerThreads = ArrayList<Thread>()
+        private val fatalErrorRef = AtomicReference<Throwable?>(null)
+        @Volatile private var cachedMerged: SceneAssets? = null
+
+        val fatalError: Throwable? get() = fatalErrorRef.get()
+        val decoded: Int get() = decodedCount.get()
+        val uploaded: Int get() = uploadedCount.get() + missingCount.get()
+        val isProducingDone: Boolean get() = finishedProducing.get()
+        val isDone: Boolean get() = cachedMerged != null
+        val mergedAssets: SceneAssets? get() = cachedMerged
+
+        fun start() {
+            if (!started.compareAndSet(false, true)) return
+            if (totalUnique == 0) {
+                finishedProducing.set(true)
+                cachedMerged = buildMergedAssets(baseAssets)
+                return
+            }
+            if (duplicateImageCount > 0) {
+                DebugLog.log("Texture dedup: $duplicateImageCount duplicate image refs skipped ($uniqueImageCount unique of ${imagePaths.size})")
+            }
+            STBImage.stbi_set_flip_vertically_on_load(true)
+            val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
+            val workerCount = cores.coerceIn(2, 6).coerceAtMost(totalUnique)
+            activeWorkers.set(workerCount)
+            synchronized(workerThreads) {
+                for (w in 0 until workerCount) {
+                    val t = Thread({
+                        try {
+                            runWorker()
+                        } catch (t: Throwable) {
+                            if (t !is InterruptedException) {
+                                DebugLog.log("TextureStream worker failed: ${t.message}")
+                                fatalErrorRef.compareAndSet(null, t)
+                            }
+                        } finally {
+                            if (activeWorkers.decrementAndGet() == 0) {
+                                finishedProducing.set(true)
+                            }
+                        }
+                    }, "ADOKTL-TexStream-$w").apply {
+                        isDaemon = true
+                        start()
+                    }
+                    workerThreads.add(t)
+                }
+            }
+        }
+
+        private fun isStopped(): Boolean = cancelled.get() || isCancelled() || fatalErrorRef.get() != null
+
+        private fun acquirePermits(permits: Int): Boolean {
+            var remainingCheck = true
+            while (remainingCheck && !isStopped()) {
+                if (byteBudgetKb.tryAcquire(permits, 50L, TimeUnit.MILLISECONDS)) {
+                    return true
+                }
+                remainingCheck = !isStopped()
+            }
+            return false
+        }
+
+        private fun runWorker() {
+            while (!isStopped()) {
+                val idx = nextTask.getAndIncrement()
+                if (idx >= totalUnique) break
+                val isText = idx >= uniqueImageCount
+                val localIdx = if (isText) idx - uniqueImageCount else idx
+
+                val estBytes = if (isText) {
+                    512L * 1024L
+                } else {
+                    val file = dedup.uniqueFiles[localIdx]
+                    val dims = probeFileDimensions(file)
+                    if (dims != null) {
+                        val (dw, dh) = scaledDimensions(dims.first, dims.second, maxTextureEdge)
+                        dw.toLong() * dh.toLong() * 4L
+                    } else {
+                        1024L * 1024L
+                    }
+                }
+                val permits = ((estBytes + 1023L) / 1024L).toInt().coerceIn(1, MAX_INFLIGHT_KB)
+                if (!acquirePermits(permits)) break
+
+                var bmp: DecodedBitmap? = null
+                var enqueued = false
+                try {
+                    bmp = if (isText) {
+                        decodeTextBitmap(texts[localIdx])
+                    } else {
+                        decodeFileFast(dedup.uniqueFiles[localIdx], maxTextureEdge)
+                    }
+                    if (bmp == null) {
+                        missingCount.incrementAndGet()
+                    } else if (!isStopped()) {
+                        val item = StreamedItem(isText, localIdx, bmp, permits)
+                        while (!isStopped()) {
+                            if (queue.offer(item, 50L, TimeUnit.MILLISECONDS)) {
+                                enqueued = true
+                                break
+                            }
+                        }
+                    }
+                } finally {
+                    if (!enqueued) {
+                        bmp?.releaseNative()
+                        byteBudgetKb.release(permits)
+                    }
+                }
+                val d = decodedCount.incrementAndGet()
+                if (d == totalUnique || (d and 3) == 0) {
+                    onDecodeProgress(d, totalUnique)
+                }
+            }
+        }
+
+        fun uploadStep(
+            device: GfxDevice,
+            maxNanos: Long = 12_000_000L,
+            latestBaseAssets: SceneAssets = baseAssets
+        ): SceneAssets? {
+            cachedMerged?.let { return it }
+            if (totalUnique == 0) {
+                return buildMergedAssets(latestBaseAssets).also { cachedMerged = it }
+            }
+            val start = System.nanoTime()
+            while (!isStopped()) {
+                val item = queue.poll() ?: break
+                try {
+                    val tex = uploadBitmap(device, item.bitmap)
+                    if (item.isText) {
+                        textTextures[item.uniqueIndex] = tex
+                    } else {
+                        uniqueTextures[item.uniqueIndex] = tex
+                    }
+                    uploadedCount.incrementAndGet()
+                } finally {
+                    item.bitmap.releaseNative()
+                    byteBudgetKb.release(item.permits)
+                }
+                if (System.nanoTime() - start >= maxNanos) break
+            }
+            if (finishedProducing.get() && queue.isEmpty() && uploaded >= totalUnique) {
+                return buildMergedAssets(latestBaseAssets).also { cachedMerged = it }
+            }
+            return null
+        }
+
+        private fun buildMergedAssets(targetBase: SceneAssets): SceneAssets {
+            val fullDeco = ArrayList<com.adoktl.render.gfx.GfxTexture?>(imagePaths.size)
+            for (slot in imagePaths.indices) {
+                val uIdx = dedup.slotToUnique[slot]
+                fullDeco.add(if (uIdx >= 0) uniqueTextures[uIdx] else null)
+            }
+            return targetBase.copy(
+                decorationTextures = fullDeco,
+                decorationTextTextures = textTextures.toList()
+            )
+        }
+
+        fun cancel() {
+            if (!cancelled.compareAndSet(false, true)) {
+                drainQueue()
+                return
+            }
+            synchronized(workerThreads) {
+                for (t in workerThreads) t.interrupt()
+            }
+            drainQueue()
+        }
+
+        private fun drainQueue() {
+            while (true) {
+                val item = queue.poll() ?: break
+                item.bitmap.releaseNative()
+                byteBudgetKb.release(item.permits)
+            }
+        }
+
+        companion object {
+            const val MAX_INFLIGHT_KB = 64 * 1024 // 64 MB cap for in-flight off-heap pixels
+        }
+    }
+
     fun decodeLevelAssets(
         baseDir: String?,
         imagePaths: List<String>,
@@ -340,22 +722,24 @@ object DesktopAssets {
 
         STBImage.stbi_set_flip_vertically_on_load(true)
 
-        // Decode huge uncompressed charts with capped concurrency so native buffers stay bounded,
-        // while keeping multithreaded decoding enabled (including when compressing oversized textures).
         val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
         val workerCount = if (estimatedRawBytes >= sequentialThresholdBytes && maxTextureEdge <= 0) {
             2.coerceAtMost(total)
         } else {
-            cores.coerceIn(2, 8).coerceAtMost(total)
+            cores.coerceIn(2, 6).coerceAtMost(total)
         }
         val worker = {
             while (!isCancelled()) {
                 val idx = nextTask.getAndIncrement()
                 if (idx >= total) break
-                if (idx < imgCount) {
-                    decodedImages[idx] = decodeDiskImageFast(rootDir, imagePaths[idx], dirCache, maxTextureEdge)
-                } else {
-                    decodedTexts[idx - imgCount] = decodeTextBitmap(texts[idx - imgCount])
+                try {
+                    if (idx < imgCount) {
+                        decodedImages[idx] = decodeDiskImageFast(rootDir, imagePaths[idx], dirCache, maxTextureEdge)
+                    } else {
+                        decodedTexts[idx - imgCount] = decodeTextBitmap(texts[idx - imgCount])
+                    }
+                } catch (t: Throwable) {
+                    DebugLog.log("Texture decode failed at idx=$idx: ${t.message}")
                 }
                 val d = doneCount.incrementAndGet()
                 if (d == total || (d and 3) == 0) {
@@ -402,7 +786,7 @@ object DesktopAssets {
             while (imageCursor < decoded.images.size) {
                 val idx = imageCursor++
                 val bmp = decoded.images[idx]
-                decoded.images[idx] = null // Reclaim heap immediately after uploading to GPU
+                decoded.images[idx] = null // Reclaim immediately after uploading to GPU
                 decoTex.add(bmp?.let { uploadBitmap(device, it) })
                 if (System.nanoTime() - start >= maxNanos && !isDone) return null
             }
@@ -420,19 +804,27 @@ object DesktopAssets {
         }
     }
 
-    private fun uploadBitmap(device: GfxDevice, bmp: DecodedBitmap): com.adoktl.render.gfx.GfxTexture =
-        device.createTexture(
-            GfxTextureDesc(
-                width = bmp.width,
-                height = bmp.height,
-                format = GfxTextureFormat.RGBA8,
-                clampToEdge = bmp.clampToEdge,
-                linearFilter = bmp.linearFilter,
-                logicalWidth = bmp.logicalWidth,
-                logicalHeight = bmp.logicalHeight
-            ),
-            bmp.rgba
+    private fun uploadBitmap(device: GfxDevice, bmp: DecodedBitmap): com.adoktl.render.gfx.GfxTexture {
+        val desc = GfxTextureDesc(
+            width = bmp.width,
+            height = bmp.height,
+            format = GfxTextureFormat.RGBA8,
+            clampToEdge = bmp.clampToEdge,
+            linearFilter = bmp.linearFilter,
+            logicalWidth = bmp.logicalWidth,
+            logicalHeight = bmp.logicalHeight
         )
+        return try {
+            val nativeBuf = bmp.nativeRgba
+            if (nativeBuf != null && device is DesktopNativeTextureDevice) {
+                device.createTextureDirect(desc, nativeBuf)
+            } else {
+                device.createTexture(desc, bmp.rgba)
+            }
+        } finally {
+            bmp.releaseNative()
+        }
+    }
 
     private fun resolveAssetFile(
         baseDir: File?,
@@ -522,6 +914,10 @@ object DesktopAssets {
         dirCache: ConcurrentHashMap<File, Map<String, File>>
     ): Pair<Int, Int>? {
         val file = resolveAssetFile(baseDir, rawPath, dirCache) ?: return null
+        return probeFileDimensions(file)
+    }
+
+    private fun probeFileDimensions(file: File): Pair<Int, Int>? {
         val fileLen = file.length()
         if (fileLen <= 0L || fileLen > 256L * 1024L * 1024L) return null
 
@@ -581,8 +977,30 @@ object DesktopAssets {
         }
     }
 
-    private fun downsampleRgbaBuffer(src: ByteBuffer, srcW: Int, srcH: Int, dstW: Int, dstH: Int): ByteArray {
-        val out = ByteArray(dstW * dstH * 4)
+    private fun downsampleToNativeRgba(src: ByteBuffer, srcW: Int, srcH: Int, dstW: Int, dstH: Int): ByteBuffer {
+        val byteLen = dstW * dstH * 4
+        val out = MemoryUtil.memAlloc(byteLen)
+        val resized = try {
+            STBImageResize.stbir_resize_uint8_linear(
+                src,
+                srcW,
+                srcH,
+                srcW * 4,
+                out,
+                dstW,
+                dstH,
+                dstW * 4,
+                STBImageResize.STBIR_RGBA
+            )
+        } catch (_: Throwable) {
+            null
+        }
+        if (resized != null) {
+            out.position(0)
+            out.limit(byteLen)
+            return out
+        }
+        // Fallback: off-heap fixed-point bilinear downsample (zero JVM heap allocation).
         val scaleX = srcW.toDouble() / dstW.toDouble()
         val scaleY = srcH.toDouble() / dstH.toDouble()
         var dstIdx = 0
@@ -590,16 +1008,16 @@ object DesktopAssets {
             val fy = ((dy + 0.5) * scaleY - 0.5).coerceIn(0.0, (srcH - 1).toDouble())
             val y0 = fy.toInt()
             val y1 = min(srcH - 1, y0 + 1)
-            val wy = (fy - y0).toFloat()
-            val wy0 = 1f - wy
+            val wy = ((fy - y0) * 256.0).roundToInt().coerceIn(0, 256)
+            val wy0 = 256 - wy
             val row0 = y0 * srcW * 4
             val row1 = y1 * srcW * 4
             for (dx in 0 until dstW) {
                 val fx = ((dx + 0.5) * scaleX - 0.5).coerceIn(0.0, (srcW - 1).toDouble())
                 val x0 = fx.toInt()
                 val x1 = min(srcW - 1, x0 + 1)
-                val wx = (fx - x0).toFloat()
-                val wx0 = 1f - wx
+                val wx = ((fx - x0) * 256.0).roundToInt().coerceIn(0, 256)
+                val wx0 = 256 - wx
 
                 val i00 = row0 + x0 * 4
                 val i10 = row0 + x1 * 4
@@ -616,10 +1034,12 @@ object DesktopAssets {
                         (src.get(i10 + c).toInt() and 0xFF) * w10 +
                         (src.get(i01 + c).toInt() and 0xFF) * w01 +
                         (src.get(i11 + c).toInt() and 0xFF) * w11
-                    out[dstIdx++] = v.roundToInt().coerceIn(0, 255).toByte()
+                    out.put(dstIdx++, ((v + 32768) shr 16).coerceIn(0, 255).toByte())
                 }
             }
         }
+        out.position(0)
+        out.limit(byteLen)
         return out
     }
 
@@ -630,6 +1050,10 @@ object DesktopAssets {
         maxTextureEdge: Int = 0
     ): DecodedBitmap? {
         val file = resolveAssetFile(baseDir, rawPath, dirCache) ?: return null
+        return decodeFileFast(file, maxTextureEdge)
+    }
+
+    private fun decodeFileFast(file: File, maxTextureEdge: Int = 0): DecodedBitmap? {
         val fileLen = file.length()
         if (fileLen <= 0L || fileLen > 256L * 1024L * 1024L) return null
         val size = fileLen.toInt()
@@ -653,17 +1077,22 @@ object DesktopAssets {
                         val w = x[0]
                         val h = y[0]
                         val (dstW, dstH) = scaledDimensions(w, h, maxTextureEdge)
-                        val out = if (dstW != w || dstH != h) {
-                            downsampleRgbaBuffer(pixels, w, h, dstW, dstH)
+                        val outBuf = if (dstW != w || dstH != h) {
+                            downsampleToNativeRgba(pixels, w, h, dstW, dstH)
                         } else {
-                            ByteArray(w * h * 4).also { pixels.get(it) }
+                            val bytes = w * h * 4
+                            MemoryUtil.memAlloc(bytes).also { dst ->
+                                MemoryUtil.memCopy(MemoryUtil.memAddress(pixels), MemoryUtil.memAddress(dst), bytes.toLong())
+                                dst.position(0)
+                                dst.limit(bytes)
+                            }
                         }
                         return DecodedBitmap(
                             width = dstW,
                             height = dstH,
                             linearFilter = true,
                             clampToEdge = false,
-                            rgba = out,
+                            nativeRgba = outBuf,
                             logicalWidth = w,
                             logicalHeight = h
                         )
@@ -694,12 +1123,15 @@ object DesktopAssets {
                     g.dispose()
                     resized
                 } else img
+                val tw = targetImg.width
+                val th = targetImg.height
+                val outBuf = toNativeRgba(targetImg, flipY = true)
                 return DecodedBitmap(
-                    width = targetImg.width,
-                    height = targetImg.height,
+                    width = tw,
+                    height = th,
                     linearFilter = true,
                     clampToEdge = false,
-                    rgba = toRgba(targetImg, flipY = true),
+                    nativeRgba = outBuf,
                     logicalWidth = origW,
                     logicalHeight = origH
                 )
@@ -708,6 +1140,36 @@ object DesktopAssets {
             MemoryUtil.memFree(nativeMem)
         }
         return null
+    }
+
+    private fun toNativeRgba(image: BufferedImage, flipY: Boolean = true): ByteBuffer {
+        val w = image.width
+        val h = image.height
+        val argbImg = if (image.type == BufferedImage.TYPE_INT_ARGB) image else {
+            BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB).also {
+                val g = it.createGraphics()
+                g.drawImage(image, 0, 0, null)
+                g.dispose()
+            }
+        }
+        val pixels = (argbImg.raster.dataBuffer as DataBufferInt).data
+        val byteLen = w * h * 4
+        val out = MemoryUtil.memAlloc(byteLen)
+        var dst = 0
+        for (y in 0 until h) {
+            val srcY = if (flipY) h - 1 - y else y
+            val row = srcY * w
+            for (x in 0 until w) {
+                val p = pixels[row + x]
+                out.put(dst++, ((p ushr 16) and 0xFF).toByte())
+                out.put(dst++, ((p ushr 8) and 0xFF).toByte())
+                out.put(dst++, (p and 0xFF).toByte())
+                out.put(dst++, ((p ushr 24) and 0xFF).toByte())
+            }
+        }
+        out.position(0)
+        out.limit(byteLen)
+        return out
     }
 
     private fun resolveCaseInsensitiveCached(
