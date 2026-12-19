@@ -612,7 +612,7 @@ object GlFilterShaders {
         "SuperDot", "WaterDrop", "LightWater", "Tunnel", "MotionBlur", "Weird3D",
         "Vignetting", "ColorsHSV", "BlurArea", "Glow", "DistortionDream", "DistortionShockWave",
         "VcrDistortion", "TVOldMovie", "ThermaVision", "EdgeSigmoid", "AtmosphereFog",
-        "ColorThreshold", "VisionTunnel", "Passthrough"
+        "ColorThreshold", "VisionTunnel", "Scanline", "Passthrough"
     )
 
     fun resolveKey(filterName: String): String {
@@ -646,8 +646,9 @@ object GlFilterShaders {
                 stripped.equals("TV_Distorted", true) || stripped.equals("TV_BrokenGlass", true) -> "VcrDistortion"
             stripped.equals("TV_Old", true) || stripped.equals("TV_Old_Movie", true) ||
                 stripped.equals("TV_Old_Movie_2", true) || stripped.equals("TV_ARCADE_2", true) ||
-                stripped.equals("TV_ARCADE_Fast", true) || stripped.equals("TV_Scanline", true) ||
+                stripped.equals("TV_ARCADE_Fast", true) ||
                 stripped.equals("TV_Chromatical", true) || stripped.equals("TV_Chromatical2", true) -> "TVOldMovie"
+            stripped.equals("TV_Scanline", true) || stripped.equals("Scanline", true) -> "Scanline"
             stripped.equals("Static", true) || stripped.equals("Noise_TV", true) -> "Static"
             stripped.equals("Grain", true) || stripped.equals("Film_Grain", true) -> "Grain"
             stripped.equals("Compression", true) || stripped.equals("TV_CompressionFX", true) -> "Compression"
@@ -773,41 +774,55 @@ object GlFilterShaders {
         """)
         "Arcade" -> frag(profile, """
             vec2 uv = vUv * 2.0 - 1.0;
-            uv *= 1.0 + 0.045 * dot(uv, uv);
+            uv *= 1.0 + 0.04 * dot(uv, uv);
             vec2 suv = uv * 0.5 + 0.5;
             vec3 fx;
             if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) {
                 fx = vec3(0.0);
             } else {
-                float scan = 0.90 + 0.10 * sin(suv.y * max(200.0, uScreenResolution.y) * 1.4);
-                float r = texture(uSourceTex, clamp(suv + vec2(0.0014, 0.0), 0.0, 1.0)).r;
+                float scan = 0.94 + 0.06 * sin(gl_FragCoord.y * 1.5707963);
+                float r = texture(uSourceTex, clamp(suv + vec2(0.0012, 0.0), 0.0, 1.0)).r;
                 float g = texture(uSourceTex, suv).g;
-                float b = texture(uSourceTex, clamp(suv - vec2(0.0014, 0.0), 0.0, 1.0)).b;
-                float vig = clamp(1.0 - dot(uv, uv) * 0.18, 0.55, 1.0);
+                float b = texture(uSourceTex, clamp(suv - vec2(0.0012, 0.0), 0.0, 1.0)).b;
+                float vig = clamp(1.0 - dot(uv, uv) * 0.16, 0.60, 1.0);
                 fx = vec3(r, g, b) * scan * vig;
             }
             fragColor = vec4(mix(c.rgb, fx, clamp(uIntensity, 0.0, 1.0)), c.a);
         """)
         "LED" -> frag(profile, """
-            float size = clamp(uParam0.x, 1.0, 24.0) * max(1.0, uScreenResolution.y / 720.0);
-            vec2 res = max(vec2(1.0), uScreenResolution);
-            vec2 cell = res / size;
-            vec2 gv = fract(vUv * cell) - 0.5;
-            vec2 suv = (floor(vUv * cell) + 0.5) / cell;
-            vec3 col = texture(uSourceTex, clamp(suv, 0.0, 1.0)).rgb;
-            float mask = 1.0 - smoothstep(0.32, 0.54, length(gv));
-            vec3 fx = col * mix(0.68, 1.04, mask);
-            fragColor = vec4(mix(c.rgb, fx, clamp(uIntensity, 0.0, 1.0)), c.a);
+            float rawSize = uParam0.x;
+            float inten = clamp(uIntensity, 0.0, 1.0);
+            if (rawSize <= 0.05 || inten <= 0.001) {
+                fragColor = c;
+            } else {
+                float resScale = max(1.0, uScreenResolution.y / 720.0);
+                float size = clamp(rawSize, 2.0, 24.0) * resScale;
+                vec2 res = max(vec2(1.0), uScreenResolution);
+                vec2 cellCoord = floor(gl_FragCoord.xy / size);
+                vec2 gv = fract(gl_FragCoord.xy / size) - 0.5;
+                vec2 suv = (cellCoord + 0.5) * size / res;
+                vec3 col = texture(uSourceTex, clamp(suv, 0.0, 1.0)).rgb;
+                float mask = 1.0 - smoothstep(0.30, 0.52, length(gv));
+                vec3 fx = col * mix(0.82, 1.04, mask);
+                fragColor = vec4(mix(c.rgb, fx, inten), c.a);
+            }
         """)
         "EightiesTV" -> frag(profile, """
-            float line = sin(vUv.y * 240.0 + uTimeX * 14.0);
-            float wob = sin(vUv.y * 18.0 + uTimeX * 7.0) * 0.0012;
+            float line = sin(gl_FragCoord.y * 1.0471976 + uTimeX * 6.0);
+            float wob = sin(vUv.y * 14.0 + uTimeX * 5.0) * 0.0010;
             vec2 uv = clamp(vec2(vUv.x + wob, vUv.y), 0.0, 1.0);
-            float r = texture(uSourceTex, clamp(uv + vec2(0.0014, 0.0), 0.0, 1.0)).r;
+            float r = texture(uSourceTex, clamp(uv + vec2(0.0012, 0.0), 0.0, 1.0)).r;
             float g = texture(uSourceTex, uv).g;
-            float b = texture(uSourceTex, clamp(uv - vec2(0.0014, 0.0), 0.0, 1.0)).b;
-            vec3 col = vec3(r, g, b) * (0.95 + 0.05 * line);
+            float b = texture(uSourceTex, clamp(uv - vec2(0.0012, 0.0), 0.0, 1.0)).b;
+            vec3 col = vec3(r, g, b) * (0.96 + 0.04 * line);
             fragColor = vec4(mix(c.rgb, col, clamp(uIntensity, 0.0, 1.0)), c.a);
+        """)
+        "Scanline" -> frag(profile, """
+            float period = max(2.0, floor(max(1.0, uScreenResolution.y / 360.0) * 2.0));
+            float phase = mod(gl_FragCoord.y, period) / period;
+            float line = 0.88 + 0.12 * cos(phase * 6.2831853);
+            vec3 fx = c.rgb * line;
+            fragColor = vec4(mix(c.rgb, fx, clamp(uIntensity, 0.0, 1.0)), c.a);
         """)
         "FiftiesTV" -> frag(profile, """
             float jit = (hash12(vec2(floor(uTimeX * 24.0), 1.0)) - 0.5) * 0.0022;
@@ -1005,19 +1020,20 @@ object GlFilterShaders {
             fragColor = vec4(mix(c.rgb, vec3(1.0), snow * 0.50), c.a);
         """)
         "HexagonBlack" -> frag(profile, """
-            float sz = clamp(uParam0.x, 0.1, 6.0);
+            float sz = clamp(uParam0.x, 0.2, 6.0);
             vec2 res = max(vec2(1.0), uScreenResolution);
-            vec2 st = (vUv * res) / (22.0 * sz);
+            float cellPx = 22.0 * sz * max(1.0, res.y / 720.0);
+            vec2 st = gl_FragCoord.xy / cellPx;
             vec2 r = vec2(1.0, 1.7320508);
             vec2 h = r * 0.5;
             vec2 a = mod(st, r) - h;
             vec2 b = mod(st - h, r) - h;
             vec2 gv = dot(a, a) < dot(b, b) ? a : b;
             vec2 id = st - gv;
-            vec2 suv = clamp((id * (22.0 * sz)) / res, 0.0, 1.0);
-            float edge = smoothstep(0.50, 0.44, max(abs(gv.x), dot(abs(gv), normalize(r))));
-            vec3 col = texture(uSourceTex, suv).rgb * edge;
-            fragColor = vec4(col, c.a);
+            vec2 suv = clamp((id * cellPx) / res, 0.0, 1.0);
+            float edge = smoothstep(0.50, 0.42, max(abs(gv.x), dot(abs(gv), normalize(r))));
+            vec3 fx = texture(uSourceTex, suv).rgb * edge;
+            fragColor = vec4(mix(c.rgb, fx, clamp(uIntensity, 0.0, 1.0)), c.a);
         """)
         "Neon" -> frag(profile, """
             float weight = clamp(uParam0.x, 0.5, 16.0);
@@ -1037,8 +1053,8 @@ object GlFilterShaders {
         """)
         "NightVision" -> frag(profile, """
             float lum = dot(c.rgb, vec3(0.299, 0.587, 0.114));
-            float scan = 0.92 + 0.08 * sin(vUv.y * 220.0);
-            float n = (hash12(vUv * 420.0 + uTimeX * 30.0) - 0.5) * 0.05;
+            float scan = 0.94 + 0.06 * sin(gl_FragCoord.y * 1.0471976);
+            float n = (hash12(gl_FragCoord.xy * 0.5 + uTimeX * 30.0) - 0.5) * 0.04;
             float vig = smoothstep(1.05, 0.30, length(vUv - 0.5));
             vec3 nv = vec3(0.18, 0.92, 0.28) * clamp(lum * 1.05 + n, 0.0, 1.0) * scan * vig;
             fragColor = vec4(mix(c.rgb, nv, clamp(uIntensity, 0.0, 1.0)), c.a);
@@ -1204,30 +1220,30 @@ object GlFilterShaders {
         "VcrDistortion" -> frag(profile, """
             float d = clamp(uParam0.x, 0.0, 6.0);
             float tBand = sin(vUv.y * 9.0 + uTimeX * 11.0);
-            float jit = (hash12(vec2(floor(vUv.y * 220.0), floor(uTimeX * 28.0))) - 0.5) * 0.008 * d;
+            float jit = (hash12(vec2(floor(gl_FragCoord.y * 0.5), floor(uTimeX * 28.0))) - 0.5) * 0.008 * d;
             vec2 uv = clamp(vec2(vUv.x + jit + tBand * 0.0018 * d, vUv.y), 0.0, 1.0);
-            float split = 0.0022 * d;
+            float split = 0.0020 * d;
             float r = texture(uSourceTex, clamp(uv + vec2(split, 0.0), 0.0, 1.0)).r;
             float g = texture(uSourceTex, uv).g;
             float b = texture(uSourceTex, clamp(uv - vec2(split, 0.0), 0.0, 1.0)).b;
-            float scan = 0.94 + 0.06 * sin(vUv.y * 360.0 + uTimeX * 16.0);
+            float scan = 0.95 + 0.05 * sin(gl_FragCoord.y * 1.0471976 + uTimeX * 8.0);
             fragColor = vec4(clamp(vec3(r, g, b) * scan, 0.0, 1.0), c.a);
         """)
         "TVOldMovie" -> frag(profile, """
             float str = clamp(uParam0.x > 0.0 ? uParam0.x : 1.0, 0.0, 2.0);
             float jitter = (hash12(vec2(floor(uTimeX * 24.0), 4.0)) - 0.5) * 0.002 * str;
             vec2 uv = clamp(vUv + vec2(jitter, jitter * 0.5), 0.0, 1.0);
-            float r = texture(uSourceTex, clamp(uv + vec2(0.0015 * str, 0.0), 0.0, 1.0)).r;
+            float r = texture(uSourceTex, clamp(uv + vec2(0.0012 * str, 0.0), 0.0, 1.0)).r;
             float g = texture(uSourceTex, uv).g;
-            float b = texture(uSourceTex, clamp(uv - vec2(0.0015 * str, 0.0), 0.0, 1.0)).b;
-            float scan = 0.92 + 0.08 * sin(uv.y * 300.0 + uTimeX * 12.0);
-            float n = (hash12(uv * 380.0 + uTimeX * 43.0) - 0.5) * 0.045 * str;
+            float b = texture(uSourceTex, clamp(uv - vec2(0.0012 * str, 0.0), 0.0, 1.0)).b;
+            float scan = 0.94 + 0.06 * sin(gl_FragCoord.y * 1.0471976 + uTimeX * 6.0);
+            float n = (hash12(gl_FragCoord.xy * 0.5 + uTimeX * 43.0) - 0.5) * 0.04 * str;
             fragColor = vec4(clamp(vec3(r, g, b) * scan + n, 0.0, 1.0), c.a);
         """)
         "ThermaVision" -> frag(profile, """
             float val = uParam0.x;
             if (abs(val) < 0.0001) {
-                fragColor = vec4(0.0);
+                fragColor = c;
                 return;
             }
             float lum = clamp(dot(c.rgb, vec3(0.299, 0.587, 0.114)) * max(0.25, abs(val)), 0.0, 1.0);

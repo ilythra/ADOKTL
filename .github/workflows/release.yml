@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Version tag (e.g. 2.6.5-beta2 or 2.6.5)'
+        description: 'Version tag (e.g. 2.6.5-beta2 or 2.6.5; leave blank to use adoktl.version in gradle.properties)'
         required: false
-        default: '0.1.1'
+        default: ''
 
 permissions:
   contents: write
@@ -47,6 +47,9 @@ jobs:
       - name: Build standalone .adoktl.xz resource file
         run: |
           RAW_TAG="${{ inputs.release_version || github.ref_name }}"
+          if [ -z "$RAW_TAG" ] || [ "$RAW_TAG" = "main" ]; then
+            RAW_TAG="$(grep -E '^adoktl\.version=' gradle.properties | head -n1 | cut -d= -f2- | tr -d '[:space:]')"
+          fi
           RAW_TAG="${RAW_TAG#v}"
           mkdir -p release-out
           ./gradlew :core:buildResourcePack -Padoktl.version="${RAW_TAG}" --stacktrace
@@ -97,6 +100,9 @@ jobs:
           KS_FILE="${{ runner.temp }}/adoktl-release.jks"
           printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 --decode > "$KS_FILE"
           RAW_TAG="${{ inputs.release_version || github.ref_name }}"
+          if [ -z "$RAW_TAG" ] || [ "$RAW_TAG" = "main" ]; then
+            RAW_TAG="$(grep -E '^adoktl\.version=' gradle.properties | head -n1 | cut -d= -f2- | tr -d '[:space:]')"
+          fi
           RAW_TAG="${RAW_TAG#v}"
           echo "ANDROID_KEYSTORE_PATH=$KS_FILE" >> "$GITHUB_ENV"
           echo "ADOKTL_VERSION_TAG=$RAW_TAG" >> "$GITHUB_ENV"
@@ -327,6 +333,9 @@ jobs:
       - name: Build per-platform base & full Uber JARs and scripts
         run: |
           RAW_TAG="${{ inputs.release_version || github.ref_name }}"
+          if [ -z "$RAW_TAG" ] || [ "$RAW_TAG" = "main" ]; then
+            RAW_TAG="$(grep -E '^adoktl\.version=' gradle.properties | head -n1 | cut -d= -f2- | tr -d '[:space:]')"
+          fi
           RAW_TAG="${RAW_TAG#v}"
           chmod +x gradlew
           mkdir -p release-out
@@ -380,6 +389,9 @@ jobs:
       - name: Build Linux base & full packages
         run: |
           RAW_TAG="${{ inputs.release_version || github.ref_name }}"
+          if [ -z "$RAW_TAG" ] || [ "$RAW_TAG" = "main" ]; then
+            RAW_TAG="$(grep -E '^adoktl\.version=' gradle.properties | head -n1 | cut -d= -f2- | tr -d '[:space:]')"
+          fi
           RAW_TAG="${RAW_TAG#v}"
           chmod +x gradlew
           mkdir -p release-out
@@ -515,6 +527,9 @@ jobs:
       - name: Build macOS base & full packages
         run: |
           RAW_TAG="${{ inputs.release_version || github.ref_name }}"
+          if [ -z "$RAW_TAG" ] || [ "$RAW_TAG" = "main" ]; then
+            RAW_TAG="$(grep -E '^adoktl\.version=' gradle.properties | head -n1 | cut -d= -f2- | tr -d '[:space:]')"
+          fi
           RAW_TAG="${RAW_TAG#v}"
           chmod +x gradlew
           mkdir -p release-out

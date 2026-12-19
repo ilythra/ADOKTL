@@ -8,4 +8,8 @@ plugins {
 }
 
 group = "com.adoktl"
-version = "0.1.1"
+version = (findProperty("adoktl.version") as String?)
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?: System.getenv("ADOKTL_VERSION_TAG")?.trim()?.takeIf { it.isNotEmpty() }
+    ?: error("Missing adoktl.version in gradle.properties")

@@ -59,4 +59,4 @@ android {
 }
 
 group = "com.adoktl"
-version = "0.1.1"
+version = rootProject.version
