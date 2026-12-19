@@ -9,8 +9,11 @@ import com.adoktl.play.PlayState
 import com.adoktl.play.TimelineOverview
 import com.adoktl.play.resolvePlaybackElapsed
 import com.adoktl.platform.desktop.audio.GameAudio
+import com.adoktl.platform.desktop.gfx.D3D11Canvas
+import com.adoktl.platform.desktop.gfx.D3D11Device
 import com.adoktl.platform.desktop.gfx.DesktopAssets
 import com.adoktl.platform.desktop.gfx.GlDevice
+import com.adoktl.render.gfx.GfxDevice
 import com.adoktl.render.gfx.SceneAssets
 import com.adoktl.render.scene.HudOverlayLine
 import com.adoktl.render.scene.HudOverlayState
@@ -97,9 +100,12 @@ class LevelSession(
     private val _isReady = MutableStateFlow(false)
     val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
 
-    private var canvas: GameCanvas? = null
+    private var canvas: java.awt.Canvas? = null
+    private var glCanvas: GameCanvas? = null
+    private var d3dCanvas: D3D11Canvas? = null
     private var renderer: SceneRenderer? = null
-    private var device: GlDevice? = null
+    private var device: GfxDevice? = null
+    @Volatile private var usingDirectX = false
     @Volatile private var baseAssets: SceneAssets? = null
     @Volatile private var decodedLevelAssets: DesktopAssets.DecodedLevelAssets? = null
     private var gpuUploadSession: DesktopAssets.GpuUploadSession? = null
@@ -146,20 +152,59 @@ class LevelSession(
     private var currentFrameMs = 0f
     private var lastHudEmitNanos = 0L
 
-    fun createCanvas(): AWTGLCanvas {
-        if (canvas != null) return canvas!!
-        val data = GLData().apply {
-            majorVersion = 3
-            minorVersion = 3
-            profile = GLData.Profile.CORE
-            samples = 4
-            sampleBuffers = 1
-            swapInterval = 1
-            depthSize = 24
-            stencilSize = 0
-            sRGB = false
+    private fun shouldUseDirectX(): Boolean {
+        if (!D3D11Device.isSupportedOnCurrentHost()) return false
+        val pref = System.getenv("ADOKTL_RENDERER")?.trim()?.lowercase()
+            ?.takeIf { it.isNotEmpty() }
+            ?: appSettings.renderer.lowercase()
+        return pref == "directx" || pref == "d3d11"
+    }
+
+    fun createCanvas(): java.awt.Canvas {
+        canvas?.let { return it }
+        val useDx = shouldUseDirectX()
+        usingDirectX = useDx
+        val c: java.awt.Canvas = if (useDx) {
+            D3D11Canvas(
+                onInit = { d ->
+                    glContextInitialized = true
+                    gpuResourcesDisposed = false
+                    device = d
+                    println("[ADOKTL] Direct3D 11 context initialized: ${d.backendInfo}")
+                    val loadedBase = DesktopAssets.load(d)
+                    baseAssets = loadedBase
+                    renderer = SceneRenderer(d)
+                    renderer!!.setAssets(loadedBase)
+                    if (ready && !_loadState.value.visible) {
+                        javax.swing.SwingUtilities.invokeLater { canvas?.requestFocusInWindow() }
+                    }
+                },
+                onPaint = { w, h ->
+                    val r = renderer ?: return@D3D11Canvas
+                    if (frameCounter < 3) {
+                        println("[ADOKTL] paintD3D11 ${w}x${h} frame=$frameCounter")
+                        frameCounter++
+                    }
+                    frame(r, w, h)
+                },
+                onDispose = {
+                    gpuResourcesDisposed = true
+                }
+            ).also { d3dCanvas = it }
+        } else {
+            val data = GLData().apply {
+                majorVersion = 3
+                minorVersion = 3
+                profile = GLData.Profile.CORE
+                samples = 4
+                sampleBuffers = 1
+                swapInterval = 1
+                depthSize = 24
+                stencilSize = 0
+                sRGB = false
+            }
+            GameCanvas(data).also { glCanvas = it }
         }
-        val c = GameCanvas(data)
         canvas = c
         c.isFocusable = true
         c.background = java.awt.Color.BLACK
@@ -627,13 +672,6 @@ class LevelSession(
                 continue
             }
             val frameStart = System.nanoTime()
-            try {
-                c.render()
-            } catch (e: Exception) {
-                DebugLog.log("Render error: ${e.message}")
-                e.printStackTrace()
-                break
-            }
             val targetFps = when (appSettings.targetFramerate) {
                 "30" -> 30L
                 "60" -> 60L
@@ -642,6 +680,17 @@ class LevelSession(
                 "165" -> 165L
                 "240" -> 240L
                 else -> 0L
+            }
+            (device as? D3D11Device)?.syncInterval = if (targetFps > 0L) 0 else 1
+            try {
+                when (c) {
+                    is D3D11Canvas -> c.renderFrame()
+                    is GameCanvas -> c.render()
+                }
+            } catch (e: Throwable) {
+                DebugLog.log("Render error: ${e.message}")
+                e.printStackTrace()
+                break
             }
             if (targetFps > 0L && firstFrameCompleted) {
                 val targetNs = 1_000_000_000L / targetFps
@@ -653,10 +702,20 @@ class LevelSession(
                 if (spent < 1_000_000L) Thread.sleep(1)
             }
         }
-        val c = canvas
-        if (disposed && !gpuResourcesDisposed && glContextInitialized && c != null && c.isDisplayable) {
+        val dc = d3dCanvas
+        if (disposed && dc != null && !gpuResourcesDisposed) {
             try {
-                c.runInContext {
+                dc.disposeD3D11()
+            } catch (t: Throwable) {
+                DebugLog.log("D3D11 dispose recovered: ${t.message}")
+            } finally {
+                gpuResourcesDisposed = true
+            }
+        }
+        val gc = glCanvas
+        if (disposed && !gpuResourcesDisposed && glContextInitialized && gc != null && gc.isDisplayable) {
+            try {
+                gc.runInContext {
                     releaseGlResourcesOnCurrentThread()
                 }
             } catch (_: Throwable) {
@@ -666,7 +725,11 @@ class LevelSession(
 
     private fun releaseGlResourcesOnCurrentThread() {
         if (gpuResourcesDisposed) return
-        val d = device ?: return
+        val d = device as? GlDevice ?: run {
+            device?.dispose()
+            gpuResourcesDisposed = true
+            return
+        }
         val prevCaps = try { GL.getCapabilities() } catch (_: Throwable) { null }
         val caps = glCaps ?: try { GL.createCapabilities() } catch (_: Throwable) { null }
         if (caps == null) {
@@ -767,7 +830,8 @@ class LevelSession(
                 renderer.setAssets(merged)
                 gpuUploadSession = null
                 decodedLevelAssets = null
-                d.releaseUploadScratch()
+                (d as? GlDevice)?.releaseUploadScratch()
+                (d as? D3D11Device)?.releaseUploadScratch()
             }
             levelAssetsLoaded = true
         }
@@ -1159,31 +1223,39 @@ class LevelSession(
         val tempDirToClean = sessionTempDir
         sessionTempDir = null
         val c = canvas
+        val gc = glCanvas
+        val dc = d3dCanvas
         if (c != null) {
             c.isVisible = false
             val parent = c.parent
             val window = SwingUtilities.getWindowAncestor(c)
-            if (!gpuResourcesDisposed && glContextInitialized && c.isDisplayable) {
-                try {
-                    c.runInContext {
-                        releaseGlResourcesOnCurrentThread()
+            if (gc != null) {
+                if (!gpuResourcesDisposed && glContextInitialized && gc.isDisplayable) {
+                    try {
+                        gc.runInContext {
+                            releaseGlResourcesOnCurrentThread()
+                        }
+                    } catch (_: Throwable) {
                     }
-                } catch (_: Throwable) {
                 }
+                runCatching { parent?.remove(gc) }
+                try { gc.disposeCanvas() } catch (_: Throwable) {}
+            } else {
+                runCatching { parent?.remove(c) }
             }
-            runCatching { parent?.remove(c) }
-            try { c.disposeCanvas() } catch (_: Throwable) {}
             SwingUtilities.invokeLater {
                 parent?.revalidate()
                 parent?.repaint()
                 window?.repaint()
             }
         }
-        device?.dispose()
-        device = null
-        glCaps = null
-        glContextInitialized = false
-        gpuResourcesDisposed = true
+        if (gc != null) {
+            device?.dispose()
+            device = null
+            glCaps = null
+            glContextInitialized = false
+            gpuResourcesDisposed = true
+        }
         renderer = null
         baseAssets = null
         decodedLevelAssets = null
@@ -1193,10 +1265,21 @@ class LevelSession(
         player = null
         level = null
         canvas = null
+        glCanvas = null
+        d3dCanvas = null
         started = false
         Thread({
             try { lt?.join(500) } catch (_: InterruptedException) {}
             try { rt?.join(1500) } catch (_: InterruptedException) {}
+            if (dc != null && !gpuResourcesDisposed) {
+                try { dc.disposeD3D11() } catch (_: Throwable) {}
+                gpuResourcesDisposed = true
+            }
+            if (gc == null) {
+                device?.dispose()
+                device = null
+                glContextInitialized = false
+            }
             try { audio.dispose() } catch (_: Throwable) {}
             try { tempDirToClean?.deleteRecursively() } catch (_: Throwable) {}
         }, "ADOKTL-Dispose").apply {

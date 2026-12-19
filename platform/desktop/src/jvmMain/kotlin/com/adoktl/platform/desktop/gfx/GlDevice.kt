@@ -556,6 +556,6 @@ class GlDevice : GfxDevice {
     companion object {
         @Volatile
         var lastKnownGpuMemory: GpuMemorySnapshot? = null
-            private set
+            internal set
     }
 }

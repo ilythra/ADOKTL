@@ -75,6 +75,7 @@ import com.adoktl.ui.theme.AdoktlColors
 import com.adoktl.ui.theme.AdoktlMotion
 import com.adoktl.ui.theme.ThemePreset
 import com.adoktl.ui.theme.rememberAppIconPainter
+import com.adoktl.ui.theme.supportsDirectX
 import com.adoktl.ui.theme.supportsDynamicColor
 import com.adoktl.version.BuildVersion
 import com.adoktl.version.ReleaseChannel
@@ -177,6 +178,7 @@ fun SettingsScreen(
     }
     val rendererSummary = when (settings.renderer.lowercase()) {
         "opengl" -> strings.rendererOpenGl
+        "directx", "d3d11" -> strings.rendererDirectX
         else -> strings.rendererAuto
     }
     val pipelineSummary = when (settings.renderMethod.lowercase()) {
@@ -572,12 +574,21 @@ fun SettingsScreen(
                                         leadingContent = { CardGroupIcon(Icons.Default.Memory, containerColor = badgeBg, contentColor = badgeFg) },
                                         headlineContent = { Text(strings.rendererBackend) }
                                     ) {
+                                        val rendererOptions = buildList {
+                                            add("auto" to strings.rendererAuto)
+                                            add("opengl" to strings.rendererOpenGl)
+                                            if (supportsDirectX()) add("directx" to strings.rendererDirectX)
+                                        }
                                         ConnectedSegmentedButtons(
-                                            options = listOf("auto" to strings.rendererAuto, "opengl" to strings.rendererOpenGl),
+                                            options = rendererOptions,
                                             selected = settings.renderer,
                                             onSelect = { onUpdateSettings(settings.copy(renderer = it)) },
                                             iconProvider = { mode ->
-                                                if (mode == "opengl") Icons.Default.DeveloperBoard else Icons.Default.AutoAwesome
+                                                when (mode) {
+                                                    "opengl" -> Icons.Default.DeveloperBoard
+                                                    "directx" -> Icons.Default.Bolt
+                                                    else -> Icons.Default.AutoAwesome
+                                                }
                                             },
                                             alwaysShowIcon = true
                                         )

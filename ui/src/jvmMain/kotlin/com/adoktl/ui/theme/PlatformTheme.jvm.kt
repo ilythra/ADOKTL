@@ -47,3 +47,6 @@ actual fun rememberAppIconPainter(): Painter? = cachedAppIconPainter
 actual fun SyncPlatformSystemBars(darkTheme: Boolean) {}
 
 actual fun supportsDynamicColor(): Boolean = false
+
+actual fun supportsDirectX(): Boolean =
+    System.getProperty("os.name", "").lowercase().contains("win")
